@@ -212,13 +212,13 @@ The strand-viewer toolbar includes **highlight** and **hide** menus. Highlights 
 | scaffold | oligos marked as scaffold |
 | circular strand | closed-loop oligos (these block CSV export, see [Simulation And Export](/docs/guide/simulation-export#other-export-paths), and whole-strand [sequence fills](/docs/guide/editing-tools#sequence)) |
 | with modifications | oligos carrying a terminal modification |
-| longer than 90 | oligos over 90 nt |
-| shorter than 15 | oligos under 15 nt |
+| longer than *N* | oligos over *N* nt (90 by default) |
+| shorter than *N* | oligos under *N* nt (15 by default) |
 | sticky end matches | single-stranded stretches that can bind each other, each match in its own color (see [Sticky Ends](/docs/guide/assemblies#sticky-ends)) |
 
 <Callout type="tip">
 
-The length highlights are handy QC passes. "Shorter than 15" finds staples too short to be useful; "circular strand" finds loops you must linearize before some exports.
+The length highlights are handy QC passes. Type a length in the box beside **longer than** or **shorter than** to set the limit; typing turns that highlight on, and the limits are kept with the design's view settings. "Shorter than 15" finds staples too short to be useful; "circular strand" finds loops you must linearize before some exports.
 
 </Callout>
 

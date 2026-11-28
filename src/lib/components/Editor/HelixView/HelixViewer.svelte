@@ -54,6 +54,7 @@
 	);
 	let csCursorIdx = $derived(editorViewContext.strandViewContext.csCursorIdx);
 	let highlightContext = $derived(editorViewContext.strandViewContext.highlightContext);
+	let oligoLengthLimits = $derived(editorViewContext.strandViewContext.oligoLengthLimits);
 	let hideContext = $derived(editorViewContext.strandViewContext.hideContext);
 	let show3D = $derived(editorViewContext.show3D);
 
@@ -495,6 +496,7 @@
 				showCursor={view3DToolbarController.showCursor}
 				{csCursorIdx}
 				{highlightContext}
+				{oligoLengthLimits}
 				{hideContext}
 				{filterSegments}
 				focusedSegments={liveFocusedSegments}

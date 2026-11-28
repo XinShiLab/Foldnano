@@ -33,6 +33,12 @@
 	import { removeSelection, startDuplicate } from '../strandActions';
 	import { getEditorViewContext } from '../context/EditorViewContext.svelte';
 	import type { CanHide, CanHighlight, CanWarn } from '../context/types';
+	import {
+		MAX_OLIGO_LENGTH_LIMIT,
+		MIN_OLIGO_LENGTH_LIMIT,
+		parseOligoLengthLimit,
+		type OligoLengthLimits,
+	} from '../context/oligoHighlight';
 	import type { Part } from '$lib/model/Part';
 	import EditorModeToggleGroup from '../Toolbar/EditorModeToggleGroup.svelte';
 	import DesignIssuesMenu from './DesignIssuesMenu.svelte';
@@ -70,6 +76,24 @@
 	};
 	const highlightLabel = (type: CanHighlight) =>
 		HIGHLIGHT_LABELS[type] ?? type.replaceAll('_', ' ');
+
+	const LENGTH_LIMIT_OF: Partial<Record<CanHighlight, keyof OligoLengthLimits>> = {
+		longer_than: 'longerThan',
+		shorter_than: 'shorterThan',
+	};
+
+	// Typing a valid length also turns its highlight on, so the edit shows straight away.
+	function setLengthLimit(type: CanHighlight, limit: keyof OligoLengthLimits, raw: string) {
+		const value = parseOligoLengthLimit(raw);
+		if (value === null) return;
+		strandCtx.oligoLengthLimits[limit] = value;
+		strandCtx.highlightContext[type] = true;
+	}
+
+	// The menu would take digits for typeahead and arrows for item focus; Escape still closes it.
+	function keepKeyInInput(e: KeyboardEvent) {
+		if (e.key !== 'Escape') e.stopPropagation();
+	}
 
 	// let isColorPickerOpen = $derived(ctx.editorMode === 'PAINT');
 	// let isEndModificationOpen = $derived(ctx.editorMode === 'MODIFICATION');
@@ -245,7 +269,7 @@
 								size="icon-sm"
 								title="Highlight strands"
 								{@attach help({
-									text: 'Emphasize strands by category (scaffold, circular, modified, too long or too short) and turn sequence-mismatch warnings on or off.',
+									text: 'Emphasize strands by category (scaffold, circular, modified, longer or shorter than a length you set) and turn sequence-mismatch warnings on or off.',
 									doc: 'selection',
 								})}
 							>
@@ -257,14 +281,46 @@
 						<DropdownMenu.Group>
 							<DropdownMenu.Label>Highlight</DropdownMenu.Label>
 							<DropdownMenu.Separator />
-							{#each Object.keys(strandCtx.highlightContext) as type (type)}
-								<DropdownMenu.CheckboxItem
-									value={type}
-									bind:checked={strandCtx.highlightContext[type as CanHighlight]}
-									closeOnSelect={false}
-								>
-									{highlightLabel(type as CanHighlight)}
-								</DropdownMenu.CheckboxItem>
+							{#each Object.keys(strandCtx.highlightContext) as CanHighlight[] as type (type)}
+								{@const limit = LENGTH_LIMIT_OF[type]}
+								{#if limit}
+									<!-- The input sits beside the item, not in it, so clicking it doesn't toggle. -->
+									<div class="relative">
+										<DropdownMenu.CheckboxItem
+											value={type}
+											bind:checked={strandCtx.highlightContext[type]}
+											closeOnSelect={false}
+										>
+											{highlightLabel(type)}
+										</DropdownMenu.CheckboxItem>
+										<div
+											class="absolute top-1/2 right-8 flex -translate-y-1/2 items-center gap-1 text-xs text-muted-foreground"
+										>
+											<Input
+												type="number"
+												class="h-6 w-16 px-1.5 text-xs"
+												aria-label={`${highlightLabel(type)} (nt)`}
+												min={MIN_OLIGO_LENGTH_LIMIT}
+												max={MAX_OLIGO_LENGTH_LIMIT}
+												step="1"
+												value={strandCtx.oligoLengthLimits[limit]}
+												oninput={(e) => setLengthLimit(type, limit, e.currentTarget.value)}
+												onchange={(e) =>
+													(e.currentTarget.value = String(strandCtx.oligoLengthLimits[limit]))}
+												onkeydown={keepKeyInInput}
+											/>
+											nt
+										</div>
+									</div>
+								{:else}
+									<DropdownMenu.CheckboxItem
+										value={type}
+										bind:checked={strandCtx.highlightContext[type]}
+										closeOnSelect={false}
+									>
+										{highlightLabel(type)}
+									</DropdownMenu.CheckboxItem>
+								{/if}
 							{/each}
 						</DropdownMenu.Group>
 						<DropdownMenu.Group>
