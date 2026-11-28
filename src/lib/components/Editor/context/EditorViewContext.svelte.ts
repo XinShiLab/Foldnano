@@ -20,6 +20,11 @@ import { SameDesignGate } from './SameDesignGate.svelte';
 import { LinkedPluginReviewGate } from '../Plugin/LinkedPluginReviewGate.svelte';
 import type { SegmentEnd, OligoSegment } from '$lib/model/Oligo';
 import type Oligo from '$lib/model/Oligo';
+import {
+	DEFAULT_OLIGO_LENGTH_LIMITS,
+	normalizeOligoLengthLimits,
+	type OligoLengthLimits,
+} from './oligoHighlight';
 import type { Part } from '$lib/model/Part';
 import type { Occurrence } from '$lib/model/Assembly';
 import type { DuplicateCheck } from '$lib/model/Part/Part.svelte';
@@ -303,10 +308,11 @@ class StrandViewContext {
 		circular_strand: false,
 		// free_end: false,
 		modification_site: false,
-		longer_than_90: false,
-		shorter_than_15: false,
+		longer_than: false,
+		shorter_than: false,
 		sticky_end_matches: false,
 	});
+	oligoLengthLimits: OligoLengthLimits = $state({ ...DEFAULT_OLIGO_LENGTH_LIMITS });
 	/** Shortest complementary run that counts as a sticky-end match (`MIN_STICKY_LENGTH` up). */
 	stickyEndMinLength: number = $state(DEFAULT_STICKY_LENGTH);
 	/** 3D sticky-end lines between instances: every possible binding, or nearest per instance. */
@@ -362,7 +368,9 @@ export interface SerializableStrandViewContext {
 	sequenceContext: SequenceContext;
 	modificationContext: ModificationContext;
 	hideContext: Record<CanHide, boolean>;
-	highlightContext: Record<CanHighlight, boolean>;
+	/** Saves from before the length limits were editable hold `longer_than_90` / `shorter_than_15`. */
+	highlightContext: Partial<Record<CanHighlight | 'longer_than_90' | 'shorter_than_15', boolean>>;
+	oligoLengthLimits?: OligoLengthLimits;
 	stickyEndMinLength?: number;
 	stickyEndLinkMode?: StickyLinkMode;
 	warningContext?: Record<CanWarn, boolean>;
@@ -1243,6 +1251,7 @@ export class EditorViewContext {
 			modificationContext: this.strandViewContext.modificationContext,
 			hideContext: this.strandViewContext.hideContext,
 			highlightContext: this.strandViewContext.highlightContext,
+			oligoLengthLimits: this.strandViewContext.oligoLengthLimits,
 			stickyEndMinLength: this.strandViewContext.stickyEndMinLength,
 			stickyEndLinkMode: this.strandViewContext.stickyEndLinkMode,
 			warningContext: this.strandViewContext.warningContext,
@@ -1272,11 +1281,23 @@ export class EditorViewContext {
 			unconstrained_crossovers: data.hideContext.unconstrained_crossovers ?? false,
 			sequence: data.hideContext.sequence,
 		};
-		// Merged over the defaults: contexts saved before a highlight existed lack its key.
+		// Rebuilt key by key (the Highlight menu lists every key): older saves lack newer keys and
+		// name the length highlights after their old fixed limits.
+		const savedHighlight = data.highlightContext ?? {};
+		const currentHighlight = this.strandViewContext.highlightContext;
 		this.strandViewContext.highlightContext = {
-			...this.strandViewContext.highlightContext,
-			...data.highlightContext,
+			scaffold: savedHighlight.scaffold ?? currentHighlight.scaffold,
+			circular_strand: savedHighlight.circular_strand ?? currentHighlight.circular_strand,
+			modification_site: savedHighlight.modification_site ?? currentHighlight.modification_site,
+			longer_than:
+				savedHighlight.longer_than ?? savedHighlight.longer_than_90 ?? currentHighlight.longer_than,
+			shorter_than:
+				savedHighlight.shorter_than ??
+				savedHighlight.shorter_than_15 ??
+				currentHighlight.shorter_than,
+			sticky_end_matches: savedHighlight.sticky_end_matches ?? currentHighlight.sticky_end_matches,
 		};
+		this.strandViewContext.oligoLengthLimits = normalizeOligoLengthLimits(data.oligoLengthLimits);
 		this.strandViewContext.stickyEndMinLength = Math.max(
 			MIN_STICKY_LENGTH,
 			data.stickyEndMinLength ?? DEFAULT_STICKY_LENGTH

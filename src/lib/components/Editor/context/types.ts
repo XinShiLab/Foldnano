@@ -30,8 +30,8 @@ export type CanHighlight =
 	| 'circular_strand'
 	// | 'free_end'
 	| 'modification_site'
-	| 'longer_than_90'
-	| 'shorter_than_15'
+	| 'longer_than'
+	| 'shorter_than'
 	| 'sticky_end_matches';
 
 export type CanWarn = 'mismatch';

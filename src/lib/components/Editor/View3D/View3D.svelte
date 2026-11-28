@@ -28,6 +28,12 @@
 	import { createHoverGlow, type HoverGlow } from './hoverGlow';
 	import { formatHoverFootnote } from '$lib/canvasEditor/tools/behaviors/hoverInfo';
 	import type { CanHighlight, CanHide } from '$lib/components/Editor/context/types';
+	import {
+		DEFAULT_OLIGO_LENGTH_LIMITS,
+		NO_OLIGO_HIGHLIGHT,
+		type OligoHighlight,
+		type OligoLengthLimits,
+	} from '$lib/components/Editor/context/oligoHighlight';
 	import type OligoSegment from '$lib/model/Oligo/OligoSegment.svelte';
 	import * as THREE from 'three';
 	import type { TrackballControls } from 'three/addons/controls/TrackballControls.js';
@@ -159,6 +165,7 @@
 		showCursor?: boolean;
 		csCursorIdx?: number;
 		highlightContext?: Record<CanHighlight, boolean>;
+		oligoLengthLimits?: OligoLengthLimits;
 		hideContext?: Record<CanHide, boolean>;
 		filterSegments?: Set<OligoSegment> | null;
 		focusedSegments?: Set<OligoSegment> | null;
@@ -199,14 +206,8 @@
 		showNtModel = false,
 		showCursor = false,
 		csCursorIdx = 0,
-		highlightContext = {
-			scaffold: false,
-			circular_strand: false,
-			modification_site: false,
-			longer_than_90: false,
-			shorter_than_15: false,
-			sticky_end_matches: false,
-		},
+		highlightContext = NO_OLIGO_HIGHLIGHT.flags,
+		oligoLengthLimits = DEFAULT_OLIGO_LENGTH_LIMITS,
 		hideContext = { crossovers: false, unconstrained_crossovers: false, sequence: false },
 		filterSegments = null,
 		focusedSegments = null,
@@ -1345,8 +1346,11 @@
 		void showNtModel;
 		void highlightContext.scaffold;
 		void highlightContext.circular_strand;
-		void highlightContext.longer_than_90;
-		void highlightContext.shorter_than_15;
+		void highlightContext.modification_site;
+		void highlightContext.longer_than;
+		void highlightContext.shorter_than;
+		void oligoLengthLimits.longerThan;
+		void oligoLengthLimits.shorterThan;
 		void filterSegments;
 		void focusedSegments;
 		void simOverrides;
@@ -1367,12 +1371,13 @@
 		const _buildStart = performance.now();
 		const simOverridesArg = useRelaxedPositions ? (simOverrides ?? undefined) : undefined;
 		const stressArg = showStress && simStressMap ? simStressMap : undefined;
+		const highlight: OligoHighlight = { flags: highlightContext, lengthLimits: oligoLengthLimits };
 		let built: ReturnType<typeof buildScene>;
 		try {
 			built = buildScene(
 				part,
 				showNtModel,
-				highlightContext,
+				highlight,
 				filterSegments,
 				focusedSegments,
 				simOverridesArg,
@@ -1391,7 +1396,7 @@
 			built = buildScene(
 				part,
 				false,
-				highlightContext,
+				highlight,
 				filterSegments,
 				focusedSegments,
 				simOverridesArg,
@@ -1884,7 +1889,7 @@
 			const exportGroup = buildExportScene(
 				part,
 				true,
-				highlightContext,
+				{ flags: highlightContext, lengthLimits: oligoLengthLimits },
 				filterSegments,
 				focusedSegments,
 				showVH,

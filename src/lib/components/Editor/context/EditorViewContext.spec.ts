@@ -134,6 +134,66 @@ describe('EditorViewContext', () => {
 		expect(editorViewContext.strandViewContext.csCursorIdx).toBe(17);
 	});
 
+	it('persists the oligo length highlight limits', async () => {
+		const storage = new StorageManager('memory');
+		storage.registerProvider('memory', new MockStorageProvider());
+		const editorViewContext = new EditorViewContext();
+		editorViewContext.session.replaceStorageManagerForTesting(storage);
+		editorViewContext.session.replaceCurrentDocumentForTesting(
+			new FoldnanoDocument('doc-length-limits', 'Length Limits')
+		);
+		editorViewContext.strandViewContext.oligoLengthLimits = { longerThan: 60, shorterThan: 21 };
+		editorViewContext.strandViewContext.highlightContext.longer_than = true;
+
+		await editorViewContext.saveContextToLocalStorage();
+		editorViewContext.strandViewContext.oligoLengthLimits = { longerThan: 90, shorterThan: 15 };
+		editorViewContext.strandViewContext.highlightContext = {
+			...editorViewContext.strandViewContext.highlightContext,
+			longer_than: false,
+		};
+		await editorViewContext.loadContextFromLocalStorage();
+
+		expect(editorViewContext.strandViewContext.oligoLengthLimits).toEqual({
+			longerThan: 60,
+			shorterThan: 21,
+		});
+		expect(editorViewContext.strandViewContext.highlightContext.longer_than).toBe(true);
+	});
+
+	it('maps saved fixed-length highlight keys onto the editable ones', async () => {
+		const provider = new MockStorageProvider();
+		const storage = new StorageManager('memory');
+		storage.registerProvider('memory', provider);
+		const editorViewContext = new EditorViewContext();
+		editorViewContext.session.replaceStorageManagerForTesting(storage);
+		editorViewContext.session.replaceCurrentDocumentForTesting(
+			new FoldnanoDocument('doc-legacy-highlight', 'Legacy Highlight')
+		);
+		await editorViewContext.saveContextToLocalStorage();
+		const saved = JSON.parse(editorViewContext.serializableContextSignature);
+		saved.highlightContext = { scaffold: true, longer_than_90: false, shorter_than_15: true };
+		delete saved.oligoLengthLimits;
+		await provider.saveContext('doc-legacy-highlight', saved);
+
+		await editorViewContext.loadContextFromLocalStorage();
+
+		const ctx = editorViewContext.strandViewContext;
+		expect(Object.keys(ctx.highlightContext).sort()).toEqual(
+			[
+				'circular_strand',
+				'longer_than',
+				'modification_site',
+				'scaffold',
+				'shorter_than',
+				'sticky_end_matches',
+			].sort()
+		);
+		expect(ctx.highlightContext.scaffold).toBe(true);
+		expect(ctx.highlightContext.shorter_than).toBe(true);
+		expect(ctx.highlightContext.longer_than).toBe(false);
+		expect(ctx.oligoLengthLimits).toEqual({ longerThan: 90, shorterThan: 15 });
+	});
+
 	it('clears plane-viewer selections when the active region changes', () => {
 		const editorViewContext = new EditorViewContext();
 		const doc = new FoldnanoDocument('doc-region-selection', 'Region Selection');

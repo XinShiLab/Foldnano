@@ -542,7 +542,7 @@ The scene rebuild effect tracks:
 
 - topology and oligo changes
 - `filterSegments`
-- highlight / hide settings
+- highlight / hide settings, including the oligo length limits (`oligoLengthLimits` prop)
 - insert-effect toggle
 - relaxed-position toggle
 - stress toggle

@@ -2,6 +2,7 @@
 covers:
   - src/lib/components/Editor/StrandView/**
   - src/lib/components/Editor/context/firstPressActivates.ts
+  - src/lib/components/Editor/context/oligoHighlight.ts
   - src/lib/components/Editor/mouseHandler.ts
   - src/lib/utils/wheel.ts
 ---
@@ -456,6 +457,19 @@ run when another change arrives. The markers and the list show the previous resu
   with the strand view context) and the issue list. Clicking an issue calls `strandToolbarController.centerOn(vhId, bp)`,
   which expands the helix's region if collapsed and centers the stage on that base.
 
+## Oligo Highlights
+
+`Highlights` and the 3D scene builders (`buildScene` / `buildExportScene`) share one rule,
+`isOligoHighlighted(oligo, { flags, lengthLimits })` in `context/oligoHighlight.ts`, so the two
+views always agree on which oligos match. `flags` is `strandViewContext.highlightContext`;
+`lengthLimits` is `strandViewContext.oligoLengthLimits`, the user-set lengths behind the
+`longer_than` / `shorter_than` highlights (strict comparisons, defaults 90 / 15). The Highlight
+menu in `StrandViewerTools` puts a number input beside those two items (outside the
+`CheckboxItem`, so clicking it doesn't toggle the item; key events stay in the input so the
+menu's typeahead and arrow navigation don't take them). Typing a valid length turns its
+highlight on. Both are saved with the strand view context; `applySerializedContext` maps the
+old `longer_than_90` / `shorter_than_15` keys onto the new ones.
+
 ## Sticky-End Markers
 
 `StickyEndMarkers` is mounted twice: `layer="under"` (colour bands, right after
@@ -480,4 +494,5 @@ opens the Sticky Ends panel. Detection and the rest: `sticky-ends.md`.
 - **Don't viewport-cull with `{#if}` / `{#each}`.** Toggle Konva `visible` instead. Mounting/unmounting svelte-konva nodes on pan/zoom mutates the DOM every frame and pins Firefox at ~40% CPU in `RestyleManager`. See _Cull with `visible`, never with `{#if}`_ above.
 - **Don't poke at `strandViewContext.collapsedRegionIds` from inside a tool.** Toggle through the `RegionHeader` interaction so cleanup of `activeAround`, hover, and menu state runs. (`centerOn` sets it directly, but only ever expands a region, which hides nothing.)
 - **Don't mount a component per hidden-crossover mark, or draw the hover preview in a listening layer.** See _Hidden Crossover Marks_.
+- **Don't write a second oligo-highlight rule.** 2D and 3D both call `isOligoHighlighted`; a new highlight goes there (and in `CanHighlight`, the `applySerializedContext` rebuild, and the 3D rebuild effect's tracked reads).
 - **Don't read the model reactively in `designIssues`.** Keep the check inside `untrack` and depend on `historyStack.revision`; otherwise every drag frame reruns every check.
