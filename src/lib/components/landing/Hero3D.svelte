@@ -14,8 +14,18 @@
 		/** Pause rendering/spin and disable dragging (e.g. while content scrolls
 		 *  over the hero). Turning it off resumes the auto-rotate. */
 		suspended?: boolean;
+		/** Replaces the poster's fit/position classes, e.g. to crop to the drawing on narrow
+		 *  screens where the hero text sits below the stage instead of beside it. */
+		posterFit?: string;
 	}
-	let { illustration, designUrl, alt, fill = false, suspended = false }: Props = $props();
+	let {
+		illustration,
+		designUrl,
+		alt,
+		fill = false,
+		suspended = false,
+		posterFit,
+	}: Props = $props();
 
 	let canvas: HTMLCanvasElement;
 	let ready = $state(false);
@@ -31,11 +41,11 @@
 		const smallTouch = window.matchMedia('(max-width: 767px) and (pointer: coarse)').matches;
 		if (reduced || smallTouch) return; // keep the static poster only
 
-		// Dev-only same-origin preview override (?design=/path.json); used to render
-		// stills and to try alternate designs without a rebuild. Not exposed in prod.
-		const override = import.meta.env.DEV
-			? new URLSearchParams(window.location.search).get('design')
-			: null;
+		// Dev-only URL overrides, not exposed in prod: ?poster keeps the static poster (to
+		// review it), ?design=/path.json renders another same-origin design without a rebuild.
+		const devParams = import.meta.env.DEV ? new URLSearchParams(window.location.search) : null;
+		if (devParams?.has('poster')) return;
+		const override = devParams?.get('design');
 		const url = override?.startsWith('/') ? override : designUrl;
 
 		interactive = true;
@@ -71,9 +81,8 @@
 		src={illustration}
 		{alt}
 		fetchpriority="high"
-		class="absolute inset-0 h-full w-full rounded-2xl transition-opacity duration-700 {fill
-			? 'object-contain'
-			: 'object-cover'} {ready ? 'opacity-0' : 'opacity-100'}"
+		class="absolute inset-0 h-full w-full rounded-2xl transition-opacity duration-700 {posterFit ??
+			(fill ? 'object-contain' : 'object-cover')} {ready ? 'opacity-0' : 'opacity-100'}"
 	/>
 	{#if interactive && !ready}
 		<div class="absolute inset-0 flex items-center justify-center" aria-hidden="true">
