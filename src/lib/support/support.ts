@@ -1,8 +1,8 @@
 export const REPO_URL = 'https://github.com/XinShiLab/foldnano';
 export const CITATION_URL = `${REPO_URL}/blob/main/CITATION.cff`;
 
-// TODO: replace with the Microsoft Forms link for the "Add your lab" registration form.
-export const REGISTER_LAB_URL = 'https://forms.office.com/PLACEHOLDER';
+// The "Add your lab" Microsoft Forms registration form (KU Leuven account).
+export const REGISTER_LAB_URL = 'https://forms.cloud.microsoft/e/n7f7SmJrF6';
 
 export interface UsingInstitution {
 	readonly name: string;
