@@ -61,7 +61,7 @@ async function loadPart(designUrl: string): Promise<Part> {
 	const res = await fetch(designUrl);
 	if (!res.ok) throw new Error(`Failed to fetch design: ${res.status}`);
 	const raw = await res.json();
-	if (Array.isArray(raw.vstrands)) return new CadnanoJSON(raw.name, raw.vstrands).toPart();
+	if (Array.isArray(raw.vstrands)) return CadnanoJSON.fromRaw(raw).toPart();
 	if (Array.isArray(raw.parts) && raw.parts.length > 0) {
 		return partFromJSON(migrateDocumentJson(raw).parts[0]);
 	}
@@ -102,7 +102,8 @@ export async function initHero3d(
 	key.position.set(1, 1.4, 1);
 	scene.add(key);
 
-	const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+	// stencil: drawOncePerPixel on the design's translucent lines, as in the editor's 3D view.
+	const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
 	renderer.setClearColor(0x000000, 0);
 
 	const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1_000_000);

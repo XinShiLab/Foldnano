@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { dispatchOp, type MutationOp } from './opDispatch';
 import FoldnanoDocument from '$lib/model/document.svelte';
 import type { Part } from '$lib/model/Part';
-import { LatticedDesignRegion } from '$lib/model/Part/DesignRegion';
+import {
+	LatticedDesignRegion,
+	type ReferenceGeometry,
+	type WireframeRegion,
+} from '$lib/model/Part/DesignRegion';
 import { addLatticeVh } from '$lib/model/test/testHelpers';
 
 function newHoneycomb(): Part {
@@ -137,6 +141,103 @@ describe('opDispatch', () => {
 		});
 	});
 
+	describe('sequence ops', () => {
+		it('set_oligo_sequence writes 5→3 and leaves the opposite strand alone', () => {
+			const [top, bottom] = [...part.oligos];
+			bottom.fillSequence('C'.repeat(11));
+			runLog(part, [{ op: 'set_oligo_sequence', oligoId: top.id, sequence: 'ACGTACGTACG' }]);
+			expect(top.sequence).toBe('ACGTACGTACG');
+			expect(bottom.sequence).toBe('C'.repeat(11));
+		});
+
+		it('set_segment_sequence writes one segment', () => {
+			const oligo = [...part.oligos][0];
+			const seg = [...oligo.segments][0];
+			runLog(part, [
+				{
+					op: 'set_segment_sequence',
+					oligoId: oligo.id,
+					segmentId: seg.id,
+					sequence: 'g'.repeat(11),
+				},
+			]);
+			expect(seg.sequence).toBe('G'.repeat(11));
+		});
+
+		it('a changed base clears the sequence lock; an unchanged write keeps it', () => {
+			const oligo = [...part.oligos][0];
+			oligo.isSequenceLocked = true;
+			runLog(part, [{ op: 'set_oligo_sequence', oligoId: oligo.id, sequence: 'N'.repeat(11) }]);
+			expect(oligo.isSequenceLocked).toBe(true);
+			runLog(part, [{ op: 'set_oligo_sequence', oligoId: oligo.id, sequence: 'A'.repeat(11) }]);
+			expect(oligo.isSequenceLocked).toBe(false);
+		});
+
+		/** One ring over two new helices: `low` (5' end at bp 0, lower VH index) and `high` (bp 3). */
+		function ring() {
+			const vh0 = addLatticeVh(part, 0, 1);
+			const vh1 = addLatticeVh(part, 1, 1);
+			// Built from the VH 1 strand so storage order can't decide the default start.
+			const ringOligo = part.createOligo(vh1, 3, 0, '#00ff00');
+			const other = part.createOligo(vh0, 0, 3, '#ff0000');
+			const [high] = [...ringOligo.segments];
+			const [low] = [...other.segments];
+			high.threePrime.connectTo(low.fivePrime);
+			ringOligo.addSegment(low);
+			part.oligos.delete(other);
+			low.threePrime.connectTo(high.fivePrime);
+			expect(ringOligo.isCircular).toBe(true);
+			return { ringOligo, low, high };
+		}
+
+		it('set_oligo_sequence starts a ring at the lowest 5-prime end by default', () => {
+			const { ringOligo, low, high } = ring();
+			runLog(part, [{ op: 'set_oligo_sequence', oligoId: ringOligo.id, sequence: 'AAAACCCC' }]);
+			expect(low.sequence).toBe('AAAA');
+			expect(high.sequence).toBe('CCCC');
+		});
+
+		it('set_oligo_sequence starts a ring at startSegmentId', () => {
+			const { ringOligo, low, high } = ring();
+			runLog(part, [
+				{
+					op: 'set_oligo_sequence',
+					oligoId: ringOligo.id,
+					sequence: 'GGGGTTTT',
+					startSegmentId: high.id,
+				},
+			]);
+			expect(high.sequence).toBe('GGGG');
+			expect(low.sequence).toBe('TTTT');
+		});
+
+		it('refuses a start segment on a linear oligo other than its 5-prime segment', () => {
+			const oligo = [...part.oligos][0];
+			const elsewhere = [...[...part.oligos][1].segments][0];
+			expect(() =>
+				runLog(part, [
+					{
+						op: 'set_oligo_sequence',
+						oligoId: oligo.id,
+						sequence: 'A'.repeat(11),
+						startSegmentId: elsewhere.id,
+					},
+				])
+			).toThrow(/not part of this oligo/);
+		});
+
+		it('refuses a length that does not match, or non-DNA letters', () => {
+			const oligo = [...part.oligos][0];
+			expect(() =>
+				runLog(part, [{ op: 'set_oligo_sequence', oligoId: oligo.id, sequence: 'A'.repeat(10) }])
+			).toThrow(/holds 11 bases/);
+			expect(() =>
+				runLog(part, [{ op: 'set_oligo_sequence', oligoId: oligo.id, sequence: 'U'.repeat(11) }])
+			).toThrow(/A, C, G, T and N/);
+			expect(oligo.sequence).toBe('N'.repeat(11));
+		});
+	});
+
 	describe('slot-level ops', () => {
 		it('set_slot_sequence assigns a base to a specific bp', () => {
 			const oligo = [...part.oligos][0];
@@ -168,6 +269,31 @@ describe('opDispatch', () => {
 				{ op: 'set_slot_skip', oligoId: oligo.id, segmentId: seg.id, bpIndex: 3, skip: false },
 			]);
 			expect(seg.slotForBp(3)?.seq.length).toBe(1);
+		});
+
+		it('add_skip_or_insertion adds inserted bases to both strands, cumulatively', () => {
+			const seg = [...[...part.oligos][0].segments][0];
+			const compSeg = [...[...part.oligos][1].segments][0];
+			compSeg.slotForBp(4)!.seq = 'G';
+			const insert = { op: 'add_skip_or_insertion', segmentId: seg.id, bpIndex: 4 } as const;
+			runLog(part, [
+				{ ...insert, count: 1 },
+				{ ...insert, count: 2 },
+			]);
+			expect(seg.slotForBp(4)?.seq).toHaveLength(4);
+			// The complementary strand keeps its base and gains the same number of Ns.
+			expect(compSeg.slotForBp(4)?.seq).toBe('GNNN');
+		});
+
+		it('add_skip_or_insertion with count -1 adds a skip on both strands', () => {
+			const seg = [...[...part.oligos][0].segments][0];
+			const compSeg = [...[...part.oligos][1].segments][0];
+			runLog(part, [{ op: 'add_skip_or_insertion', segmentId: seg.id, bpIndex: 6, count: -1 }]);
+			expect(seg.slotForBp(6)?.seq).toBe('');
+			expect(compSeg.slotForBp(6)?.seq).toBe('');
+			expect(() =>
+				runLog(part, [{ op: 'add_skip_or_insertion', segmentId: seg.id, bpIndex: 6, count: 0 }])
+			).toThrow(/count/);
 		});
 
 		it('set_slot_insertion creates an insertion on a normal slot (create path)', () => {
@@ -213,13 +339,33 @@ describe('opDispatch', () => {
 		});
 	});
 
+	describe('plane ops', () => {
+		it('transform_plane refuses a mirrored basis and leaves the plane as it was', () => {
+			const plane = part.planes[0];
+			const before = plane.toJSON();
+			expect(() =>
+				runLog(part, [
+					{
+						op: 'transform_plane',
+						planeId: plane.id,
+						origin: { x: 0, y: 0, z: 0 },
+						u: { x: 0, y: 1, z: 0 },
+						v: { x: 0, y: 0, z: -1 },
+						normal: { x: 1, y: 0, z: 0 },
+					},
+				])
+			).toThrow(/mirrored/);
+			expect(plane.toJSON()).toEqual(before);
+		});
+	});
+
 	describe('VH ops', () => {
 		it('set_vh_local_frame stores the frame on the VH', () => {
 			const vh = part.virtualHelices[0];
 			const frame = {
-				origin: [0, 0, 0] as [number, number, number],
-				axis: [0, 0, 1] as [number, number, number],
-				radial0: [1, 0, 0] as [number, number, number],
+				origin: { x: 0, y: 0, z: 0 },
+				axis: { x: 0, y: 0, z: 1 },
+				radial0: { x: 1, y: 0, z: 0 },
 			};
 			runLog(part, [
 				{
@@ -231,12 +377,51 @@ describe('opDispatch', () => {
 			expect(vh.localFrame).toEqual(frame);
 		});
 
+		it('set_vh_local_frame normalizes the axis and orthogonalizes radial0', () => {
+			const vh = part.virtualHelices[0];
+			const frame = {
+				origin: { x: 1, y: 2, z: 3 },
+				axis: { x: 0, y: 0, z: 2 },
+				radial0: { x: 1, y: 0, z: 5 },
+			};
+			runLog(part, [
+				{
+					op: 'set_vh_local_frame',
+					vhId: vh.id,
+					localFrame: frame as unknown as Record<string, unknown>,
+				},
+			]);
+			expect(vh.localFrame).toEqual({
+				origin: { x: 1, y: 2, z: 3 },
+				axis: { x: 0, y: 0, z: 1 },
+				radial0: { x: 1, y: 0, z: 0 },
+			});
+		});
+
+		it('set_vh_local_frame rejects a radial0 parallel to the axis', () => {
+			const vh = part.virtualHelices[0];
+			const frame = {
+				origin: { x: 0, y: 0, z: 0 },
+				axis: { x: 0, y: 0, z: 1 },
+				radial0: { x: 0, y: 0, z: -1 },
+			};
+			expect(() =>
+				runLog(part, [
+					{
+						op: 'set_vh_local_frame',
+						vhId: vh.id,
+						localFrame: frame as unknown as Record<string, unknown>,
+					},
+				])
+			).toThrow(/parallel/);
+		});
+
 		it('set_vh_local_frame with null clears the frame', () => {
 			const vh = part.virtualHelices[0];
 			const frame = {
-				origin: [0, 0, 0] as [number, number, number],
-				axis: [0, 0, 1] as [number, number, number],
-				radial0: [1, 0, 0] as [number, number, number],
+				origin: { x: 0, y: 0, z: 0 },
+				axis: { x: 0, y: 0, z: 1 },
+				radial0: { x: 1, y: 0, z: 0 },
 			};
 			runLog(part, [
 				{
@@ -327,6 +512,119 @@ describe('opDispatch', () => {
 			// The two oligos should have merged into one.
 			expect(part.oligos.has(oligoA) || part.oligos.has(oligoB)).toBe(true);
 			expect(part.oligos.has(oligoA) && part.oligos.has(oligoB)).toBe(false);
+		});
+
+		it('merging adjacent ends keeps the downstream crossover in the merged oligo', () => {
+			const vh = addLatticeVh(part, 1, 0);
+			const vh2 = addLatticeVh(part, 2, 0);
+			part.createOligo(vh, 0, 9, '#aa0000', { oligoId: 'oA', segmentId: 'sA' });
+			part.createOligo(vh, 10, 20, '#00aa00', { oligoId: 'oB', segmentId: 'sB' });
+			part.createOligo(vh2, 20, 10, '#0000aa', { oligoId: 'oC', segmentId: 'sC' });
+			runLog(part, [
+				{ op: 'connect', fromSegmentId: 'sB', toSegmentId: 'sC' },
+				{ op: 'connect', fromSegmentId: 'sA', toSegmentId: 'sB' },
+			]);
+			const merged = part.getOligoById('oA');
+			expect([...merged!.segments].map((s) => s.id)).toEqual(['sA', 'sC']);
+			expect(part.getOligoById('oB')).toBeNull();
+			expect(part.getSegmentById('sB')).toBeNull();
+			expect(part.getSegmentById('sA')!.threePrime.index).toBe(20);
+		});
+
+		it('connect rejects an end that is already connected', () => {
+			const vh = addLatticeVh(part, 1, 0);
+			part.createOligo(vh, 0, 9, '#aa0000', { oligoId: 'oA', segmentId: 'sA' });
+			part.createOligo(vh, 10, 20, '#00aa00', { oligoId: 'oB', segmentId: 'sB' });
+			part.createOligo(vh, 30, 40, '#0000aa', { oligoId: 'oC', segmentId: 'sC' });
+			runLog(part, [{ op: 'connect', fromSegmentId: 'sA', toSegmentId: 'sC' }]);
+			expect(() =>
+				runLog(part, [{ op: 'connect', fromSegmentId: 'sA', toSegmentId: 'sB' }])
+			).toThrow(/must be free/);
+		});
+	});
+
+	describe('helix length', () => {
+		it('gives a new freeform helix the region length, whatever the op says', () => {
+			const free = new FoldnanoDocument('doc', 'f').addNewPart('FREEFORM');
+			const region = free.getDefaultRegion();
+
+			dispatchOp(
+				{
+					op: 'add_freeform_vh',
+					regionId: region.id,
+					newVhId: 'vh-new',
+					origin: [0, 0, 0],
+					axis: [0, 0, 1],
+					radial0: [1, 0, 0],
+					length: region.maxBase + 1,
+				} as MutationOp,
+				free
+			);
+
+			expect(free.getVhById('vh-new')?.length).toBe(region.maxBase);
+		});
+
+		it('has no op that sets one helix on its own', () => {
+			const vh = part.virtualHelices[0];
+
+			expect(() =>
+				dispatchOp({ op: 'set_vh_length', vhId: vh.id, length: 99 } as unknown as MutationOp, part)
+			).toThrow();
+			expect(vh.length).not.toBe(99);
+		});
+	});
+
+	describe('set_region_reference_geometry', () => {
+		const geometry: ReferenceGeometry = {
+			unit: 'nm',
+			mesh: {
+				vertices: [
+					[0, 0, 0],
+					[1, 0, 0],
+					[0, 1, 0],
+				],
+				faces: [[0, 1, 2]],
+				edges: [],
+			},
+		};
+
+		function wireframe() {
+			const wirePart = new FoldnanoDocument('doc', 'w').addNewPart('WIREFRAME');
+			return { wirePart, region: wirePart.getDefaultRegion() as WireframeRegion };
+		}
+		const setOp = (regionId: string, value: unknown) =>
+			({ op: 'set_region_reference_geometry', regionId, geometry: value }) as MutationOp;
+
+		it('sets and clears the geometry', () => {
+			const { wirePart, region } = wireframe();
+
+			dispatchOp(setOp(region.id, geometry), wirePart);
+			expect(region.referenceGeometry).toEqual(geometry);
+
+			dispatchOp(setOp(region.id, null), wirePart);
+			expect(region.referenceGeometry).toBeUndefined();
+		});
+
+		it('refuses a malformed mesh and leaves the region alone', () => {
+			const { wirePart, region } = wireframe();
+			const bad = { unit: 'nm', mesh: { ...geometry.mesh, faces: [[0, 1, 9]] } };
+
+			expect(() => dispatchOp(setOp(region.id, bad), wirePart)).toThrow(/referenceGeometry/);
+			expect(region.referenceGeometry).toBeUndefined();
+		});
+
+		it('refuses a region that is not a wireframe', () => {
+			expect(() => dispatchOp(setOp(part.getDefaultRegion().id, geometry), part)).toThrow(
+				/only allowed on a wireframe region/
+			);
+		});
+
+		it('refuses a region other than the active one', () => {
+			const { wirePart, region } = wireframe();
+
+			expect(() =>
+				dispatchOp(setOp(region.id, geometry), wirePart, { activeRegionId: 'other' })
+			).toThrow(/active region/);
 		});
 	});
 

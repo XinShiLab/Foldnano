@@ -4,6 +4,7 @@ import { ThreePrimeEnd, FivePrimeEnd } from './SegmentEnd.svelte';
 import type Oligo from './Oligo.svelte';
 import type { Part } from '../Part';
 import { generateComplementaryDNA, generateRandomDNA } from '../sequences/sequences';
+import { InvalidOperationError } from '../../errors';
 export const SET_OWNER = Symbol('SET_OWNER');
 
 /** The slot content a complementary strand must take to mirror a skip (`seqLen` 0) or an
@@ -31,6 +32,7 @@ class Slot {
 	set seq(value: string) {
 		if (value === this._seq) return;
 		this._seq = value;
+		this.segment.seqVersion++;
 		// sequence change unlocks the oligo
 		const oligo = this.segment.oligo;
 		if (oligo) oligo.isSequenceLocked = false;
@@ -46,6 +48,9 @@ export default class OligoSegment {
 
 	// canonical storage
 	private _slots: Slot[] = $state([]);
+	/** Bumps when any slot's sequence changes. A view that only needs "something changed"
+	 * reads this one signal instead of subscribing to every base. Not persisted. */
+	seqVersion = $state(0);
 
 	// legacy fields now derived (keep signatures for external code)
 	get sequence(): string {
@@ -194,6 +199,7 @@ export default class OligoSegment {
 		const oligo = this.oligo;
 		if (oligo) oligo.isSequenceLocked = false;
 		this._slots = newSlots;
+		this.seqVersion++;
 	}
 
 	addSlot(bpIndex: number, seq: string): void {
@@ -204,12 +210,14 @@ export default class OligoSegment {
 		this._slots.sort((a, b) =>
 			this.inStrandIndex === 0 ? a.bpIndex - b.bpIndex : b.bpIndex - a.bpIndex
 		);
+		this.seqVersion++;
 	}
 
 	removeSlotAt(bpIndex: number): void {
 		const oligo = this.oligo;
 		if (oligo) oligo.isSequenceLocked = false;
 		this._slots = this._slots.filter((s) => s.bpIndex !== bpIndex);
+		this.seqVersion++;
 	}
 
 	// convenience: sequence at bp (may be '', length 1, or >1)
@@ -273,7 +281,8 @@ export default class OligoSegment {
 		return Array.from({ length: slot.seq.length }, (_, i) => prior + i);
 	}
 
-	breakSegmentAt(index: number): OligoSegment | null {
+	/** `newSegmentId` names the segment a mid-segment break creates. */
+	breakSegmentAt(index: number, newSegmentId?: string): OligoSegment | null {
 		if (index < this.lowIndex || index > this.highIndex) throw new Error('Index out of range');
 		if (index === this.threePrime.index) {
 			const connectedSegment = this.threePrime.connectedSegment;
@@ -289,7 +298,11 @@ export default class OligoSegment {
 		const splitIdx = this.slots.findIndex((s) => s.bpIndex === index);
 		if (splitIdx === -1) throw new Error('Break index slot not found');
 		const newStartBp = this.inStrandIndex === 0 ? index + 1 : index - 1;
-		const newSegment = this.inVirtualHelix.createNewSegment(newStartBp, this.threePrime.index);
+		const newSegment = this.inVirtualHelix.createNewSegment(
+			newStartBp,
+			this.threePrime.index,
+			newSegmentId
+		);
 		const threePrimeConnection = this.threePrime.connectedSegment;
 		this.threePrime.disconnect();
 		if (threePrimeConnection) newSegment.threePrime.connectTo(threePrimeConnection.fivePrime);
@@ -314,21 +327,27 @@ export default class OligoSegment {
 		this._assertCanModifySkipOrInsertionAt(atIndex);
 		const compSlot = this._complementarySlotForBp(atIndex);
 		if (!compSlot) {
-			throw new Error(`Cannot add insert/skip at bp ${atIndex}: complementary slot is missing`);
+			throw new InvalidOperationError(
+				`Cannot add insert/skip at bp ${atIndex}: complementary slot is missing`
+			);
 		}
 		if (count < 0) {
 			// skip: slots must be in normal state
 			if (slot.seq.length !== 1) {
-				throw new Error(`Cannot add skip at bp ${atIndex}: slot is already modified`);
+				throw new InvalidOperationError(
+					`Cannot add skip at bp ${atIndex}: slot is already modified`
+				);
 			}
 			if (compSlot.seq.length !== 1) {
-				throw new Error(`Cannot add skip at bp ${atIndex}: complementary slot is modified`);
+				throw new InvalidOperationError(
+					`Cannot add skip at bp ${atIndex}: complementary slot is modified`
+				);
 			}
 			slot.seq = '';
 			compSlot.seq = '';
 		} else if (count > 0) {
 			if (slot.seq.length === 0) {
-				throw new Error(`Cannot insert on a skip at bp ${atIndex}`);
+				throw new InvalidOperationError(`Cannot insert on a skip at bp ${atIndex}`);
 			}
 			if (slot.seq.length !== compSlot.seq.length) {
 				throw new Error(`Slot mismatch at bp ${atIndex}: strands out of sync`);
@@ -345,7 +364,9 @@ export default class OligoSegment {
 		if (!slot) return;
 		const compSlot = this._complementarySlotForBp(atIndex);
 		if (!compSlot) {
-			throw new Error(`Cannot remove insert/skip at bp ${atIndex}: complementary slot is missing`);
+			throw new InvalidOperationError(
+				`Cannot remove insert/skip at bp ${atIndex}: complementary slot is missing`
+			);
 		}
 		if (slot.seq.length === 0) {
 			// remove skip -> restore single backbone nt placeholder
@@ -674,16 +695,15 @@ export default class OligoSegment {
 		}
 	}
 
-	fillRandomSequence(gcContent: number = 0.5, onlyEmpty = false): string | null {
-		if (onlyEmpty) {
-			const emptyCount = this.slots
-				.filter((s) => s.seq.length > 0 && /^N+$/.test(s.seq))
-				.reduce((a, s) => a + s.seq.length, 0);
-			if (emptyCount === 0) return '';
-			const randomSequence = generateRandomDNA(emptyCount, gcContent);
-			const { missing } = this.fillSequence(randomSequence.primary5to3, true);
-			return missing === 0 ? randomSequence.primary5to3 : null;
+	get emptyNucleotideCount(): number {
+		let count = 0;
+		for (const slot of this.slots) {
+			for (const ch of slot.seq) if (ch === 'N') count++;
 		}
+		return count;
+	}
+
+	fillRandomSequence(gcContent: number = 0.5): string | null {
 		const randomSequence = generateRandomDNA(this.totalNucleotides, gcContent);
 		const { missing } = this.fillSequence(randomSequence.primary5to3);
 		return missing === 0 ? randomSequence.primary5to3 : null;
@@ -807,7 +827,7 @@ export default class OligoSegment {
 
 	private _complementarySlotForBp(bpIndex: number): Slot | undefined {
 		const complementaryStrandIdx = (1 - this.inStrandIndex) as 0 | 1;
-		const { segment: compSeg } = this.inPart.getEntitiesAtVh(
+		const compSeg = this.inPart.getSegmentAtVh(
 			this.inVirtualHelix.id,
 			complementaryStrandIdx,
 			bpIndex
@@ -822,12 +842,11 @@ export default class OligoSegment {
 	mismatchedBps(): number[] {
 		const result: number[] = [];
 		for (const slot of this.slots) {
-			if (slot.seq.length !== 1 || slot.seq === 'N') continue;
-			const compSlot = this._complementarySlotForBp(slot.bpIndex);
-			if (!compSlot || compSlot.seq.length !== 1 || compSlot.seq === 'N') continue;
-			if (OligoSegment._complementBase(slot.seq) !== compSlot.seq) {
-				result.push(slot.bpIndex);
-			}
+			const seq = slot.seq;
+			if (seq.length !== 1 || seq === 'N') continue;
+			const compSeq = this._complementarySlotForBp(slot.bpIndex)?.seq;
+			if (!compSeq || compSeq.length !== 1 || compSeq === 'N') continue;
+			if (OligoSegment._complementBase(seq) !== compSeq) result.push(slot.bpIndex);
 		}
 		return result;
 	}
@@ -842,7 +861,9 @@ export default class OligoSegment {
 
 	private _assertCanModifySkipOrInsertionAt(bpIndex: number): void {
 		if (this._hasConstrainedEndAt(bpIndex)) {
-			throw new Error(`Cannot add insert/skip at constrained crossover site bp ${bpIndex}`);
+			throw new InvalidOperationError(
+				`Cannot add insert/skip at constrained crossover site bp ${bpIndex}`
+			);
 		}
 	}
 
@@ -910,7 +931,15 @@ export default class OligoSegment {
 	}
 
 	slotForBp(bpIndex: number): Slot | undefined {
-		return this.slots.find((s) => s.bpIndex === bpIndex);
+		const slots = this.slots;
+		// Slots normally hold one entry per bp in 5'→3' order, so try the direct index first.
+		const first = slots[0];
+		if (first) {
+			const guess =
+				slots[this.inStrandIndex === 0 ? bpIndex - first.bpIndex : first.bpIndex - bpIndex];
+			if (guess?.bpIndex === bpIndex) return guess;
+		}
+		return slots.find((s) => s.bpIndex === bpIndex);
 	}
 
 	bpToSeqRange(bpIndex: number): [number, number] | null {

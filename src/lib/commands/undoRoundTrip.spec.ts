@@ -7,6 +7,9 @@ import type Oligo from '$lib/model/Oligo';
 import type OligoSegment from '$lib/model/Oligo/OligoSegment.svelte';
 import type { Part } from '$lib/model/Part';
 import { addFreeformVh, addLatticeVh } from '$lib/model/test/testHelpers';
+import { SvelteSet } from 'svelte/reactivity';
+import type { EndSelection } from '$lib/components/Editor/context/EditorViewContext.svelte';
+import { removeSelection } from '$lib/components/Editor/strandActions';
 import type { HistoryStack } from './history.svelte';
 import { canonicalSnapshot, firstDifference } from './historyVerification';
 import { createTestHistory, expectUndoRoundTrip } from './test/undoRoundTrip';
@@ -198,6 +201,12 @@ const CASES: Record<string, Case> = {
 			strands.paintOligoCmd({ oligo: up0, color: '#abcdef' }, history)
 		);
 	},
+	renameOligoCmd: () => {
+		const { doc, up0, history } = latticeScene();
+		expectUndoRoundTrip(doc, history, () =>
+			strands.renameOligoCmd({ oligo: up0, name: '  staple A  ' }, history)
+		);
+	},
 	setModificationCmd: () => {
 		const { doc, up0, history } = latticeScene();
 		expectUndoRoundTrip(doc, history, () =>
@@ -228,6 +237,13 @@ const CASES: Record<string, Case> = {
 		const { doc, up0, history } = latticeScene();
 		expectUndoRoundTrip(doc, history, () =>
 			strands.fillRandomSequenceToSegmentCmd({ segment: firstSegment(up0) }, history)
+		);
+	},
+	fillEmptySequenceCmd: () => {
+		const { doc, part, up0, down0, history } = latticeScene();
+		firstSegment(up0).slotForBp(0)!.seq = 'A';
+		expectUndoRoundTrip(doc, history, () =>
+			strands.fillEmptySequenceCmd({ part, segments: [firstSegment(down0)] }, history)
 		);
 	},
 	fillSequenceToOligoCmd: () => {
@@ -318,6 +334,12 @@ const CASES: Record<string, Case> = {
 			virtualHelix.moveFreeformVirtualHelicesCmd({ moves }, history)
 		);
 	},
+	setFreeformVhRollCmd: () => {
+		const { doc, vh0, vh1, history } = freeformScene();
+		expectUndoRoundTrip(doc, history, () =>
+			virtualHelix.setFreeformVhRollCmd({ vhs: [vh0, vh1], rollDeg: 60 }, history)
+		);
+	},
 	moveLatticeVirtualHelicesCmd: () => {
 		const { doc, part, region, vh0, history } = emptyLatticeScene();
 		expectUndoRoundTrip(doc, history, () =>
@@ -378,6 +400,43 @@ const CASES: Record<string, Case> = {
 		const { doc, part, region, vh0, history } = latticeScene();
 		expectUndoRoundTrip(doc, history, () =>
 			regions.splitRegionCmd(history, part, region.id, vh0.id)
+		);
+	},
+	splitRegionAtBpCmd: () => {
+		const { doc, part, region, vh0, vh1, history } = emptyLatticeScene();
+		const up = part.createOligo(vh0, 2, 15);
+		const down = part.createOligo(vh1, 30, 25);
+		part.connectSegmentEnds(firstSegment(up), firstSegment(down));
+		expectUndoRoundTrip(doc, history, () =>
+			regions.splitRegionAtBpCmd(history, part, region.id, 21)
+		);
+	},
+	duplicateRegionCmd: () => {
+		const { doc, part, region, history } = latticeScene();
+		expectUndoRoundTrip(doc, history, () => regions.duplicateRegionCmd(history, part, region.id));
+	},
+	moveRegionCmd: () => {
+		const { doc, part, region, history } = latticeScene();
+		regions.duplicateRegionCmd(history, part, region.id);
+		expectUndoRoundTrip(doc, history, () => regions.moveRegionCmd(history, part, region.id, 1));
+	},
+	setRegionReferenceGeometryCmd: () => {
+		const doc = new FoldnanoDocument('doc', 'round-trip');
+		const part = doc.addNewPart('WIREFRAME');
+		const history = createTestHistory(doc);
+		expectUndoRoundTrip(doc, history, () =>
+			regions.setRegionReferenceGeometryCmd(history, part, part.getDefaultRegion().id, {
+				unit: 'nm',
+				mesh: {
+					vertices: [
+						[0, 0, 0],
+						[1, 0, 0],
+						[0, 1, 0],
+					],
+					faces: [[0, 1, 2]],
+					edges: [],
+				},
+			})
 		);
 	},
 	changeRegionLengthCmd: () => {
@@ -487,6 +546,39 @@ describe('undo round-trip: every command', () => {
 	for (const [name, run] of Object.entries(CASES)) {
 		it(name, run);
 	}
+});
+
+describe('undo round-trip: adjacent-end merge', () => {
+	it('merging into an oligo that continues through a crossover round-trips', () => {
+		const { doc, part, vh0, vh1, history } = emptyLatticeScene();
+		const a = part.createOligo(vh0, 0, 9);
+		const b = part.createOligo(vh0, 10, 11);
+		part.connectTwoOligos(b, part.createOligo(vh1, 11, 0));
+		expectUndoRoundTrip(doc, history, () =>
+			strands.createCrossoverCmd(
+				{ part, fromOligo: a, toOligo: b, toSegment: firstSegment(b), atIndexTarget: 10 },
+				history
+			)
+		);
+	});
+});
+
+describe('undo round-trip: one tx, several scopes', () => {
+	it('deleting oligos that share a VH in one selection round-trips', () => {
+		const { doc, part, vh0, vh1, history } = emptyLatticeScene();
+		const oligos = [
+			part.createOligo(vh0, 6, 21),
+			part.createOligo(vh0, 23, 32),
+			part.createOligo(vh1, 14, 27),
+		];
+		const ends = new SvelteSet(
+			oligos.flatMap((oligo) => [...oligo.segments]).flatMap((s) => [s.fivePrime, s.threePrime])
+		);
+		const selection = { ends, clear: () => ends.clear() } as unknown as EndSelection;
+		expectUndoRoundTrip(doc, history, () =>
+			removeSelection(part, selection, ['SCAF', 'STAP'], history)
+		);
+	});
 });
 
 describe('undo round-trip: history verifier', () => {
@@ -611,7 +703,8 @@ const RANDOM_EDITS: Record<string, RandomEdit> = {
 
 describe('undo round-trip: random edits on real designs', () => {
 	for (const file of DESIGNS) {
-		it(file, () => {
+		// minitest3 takes ~2s locally and ran past the 5s default on a loaded CI runner.
+		it(file, { timeout: 30_000 }, () => {
 			// Rejected random edits log why (e.g. an occupied position); that's expected here.
 			vi.spyOn(console, 'error').mockImplementation(() => {});
 			const doc = FoldnanoDocument.fromJSON(JSON.parse(readFileSync(file, 'utf8')));

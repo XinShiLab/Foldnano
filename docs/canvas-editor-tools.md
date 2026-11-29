@@ -23,18 +23,18 @@ Important scope note:
 ```
 src/lib/canvasEditor/
 ├── core/
-│   ├── modes.ts          # EditorMode type, CanSelectToggle
+│   ├── modes.ts          # EditorMode, LeafTarget, Category, HitResult types
 │   ├── capabilities.ts   # which modes are valid in which view
 │   └── views.ts          # ViewContext interface
 ├── services/
 │   ├── hitEventToModel.ts   # canvas hit ID → LeafTarget
-│   ├── selection.ts         # selection helpers
 │   └── cameraKonva.ts       # KonvaCamera (pan/zoom)
 └── tools/
     ├── index.ts             # ToolController, Tool, ToolBehavior interfaces
     ├── types.ts             # PointerEvt, HandlerInstance
     ├── select/              # most complex tool (split into sub-handlers)
     │   ├── select.ts
+    │   ├── selectionSummary.ts  # selection -> oligos/segments/crossovers/ends (Select panel)
     │   └── handlers/
     │       ├── onEnd.ts
     │       ├── onSegment.ts
@@ -55,7 +55,6 @@ src/lib/canvasEditor/
     ├── modification.ts      # MODIFICATION tool
     ├── duplicate.ts          # transient DUPLICATE tool
     ├── splitRegion.ts        # transient SPLIT_REGION tool
-    ├── pan.ts
     ├── doubleClick.ts
     └── behaviors/            # cross-cutting ToolBehaviors (hover info, context menu)
 ```
@@ -73,8 +72,6 @@ interface Tool {
 	onExit?(ctx: ViewContext): void; // called when another tool takes over
 	onPointer?(evt: PointerEvt, ctx: ViewContext): void;
 	onKey?(e: KeyboardEvent, ctx: ViewContext): void;
-	mountOverlay?(layer: Konva.Layer, ctx: ViewContext): void;
-	unmountOverlay?(layer: Konva.Layer, ctx: ViewContext): void;
 }
 ```
 
@@ -93,7 +90,7 @@ interface ToolBehavior {
 
 Current behaviors registered in `StrandViewer`:
 
-- `createHoverInfoBehavior` — updates `strandCtx.footnote` with hover info
+- `createHoverInfoBehavior` — updates `strandCtx.footnote` with hover info; the text comes from `formatHoverFootnote`, which the 3D view's line hover also uses so both read the same
 - `createContextMenuBehavior` — handles right-click context menu
 
 ### `ViewContext`
@@ -158,6 +155,8 @@ handlePointer(evt):
 
 `setMode(m)` is not called explicitly — the controller reads `getMode()` on each event and detects transitions automatically. This means `onExit` / `onEnter` fire lazily on the next pointer event after a mode change.
 
+A mode with no registered tool (`PAN`) leaves the controller **suspended**: events are ignored until a mode with a tool comes back. That holds at construction too, so a strand view mounted while the editor is in Pan mode (switching Parts remounts it) starts suspended instead of throwing.
+
 ---
 
 ## Pointer Event Lifecycle
@@ -189,8 +188,16 @@ The SELECT tool uses **handler capture**: on `down`, whichever sub-handler claim
 | MODIFICATION | `modification.ts`  | Click a slot to attach a custom modification                   |
 | SEQUENCE     | `sequence.ts`      | Click oligo/segment to assign or clear sequence                |
 | DUPLICATE    | `duplicate.ts`     | Place copies of selected oligos; see `docs/repeat-units.md`    |
+| SPLIT_REGION | `splitRegion.ts`   | Split a region between rows, or along the helix axis           |
 
 PAN mode is handled at the Konva stage level, not via a Tool object.
+
+SPLIT_REGION picks its split from where the pointer is: on a helix's strand band
+(`getHitGridByXY` hits) it previews a cut along the helix axis at the nearest bp boundary
+(`analyzeBpSplit`, then `splitRegionAtBpCmd` on click; a refused cut shows its reason in red
+and highlights the blocking strands; a cut on a `step` boundary draws solid and thicker); between rows it snaps to the nearest row gap
+(`splitRegionCmd`). Both write `strandViewContext.splitPreviewState` (`SplitPreview`, a
+`rows` / `bp` union) for the overlay in `Accessories.svelte`.
 
 DUPLICATE is transient (like SPLIT_REGION): it has no toolbar toggle and is entered only
 through `startDuplicate` (`strandActions.ts`, `Cmd/Ctrl+D` or the Edit toolbar button),
@@ -205,15 +212,20 @@ interaction in the left-pane HelixView editors.
 
 Reads mode and fill settings from `ctx.strandCtx.sequenceContext` (`SequenceContext`):
 
-| Field         | Values                          | Meaning                                          |
-| ------------- | ------------------------------- | ------------------------------------------------ |
-| `mode`        | `'RANDOM' \| 'SEQ' \| 'REMOVE'` | What to apply on click                           |
-| `sequence`    | `string`                        | Explicit sequence for `SEQ` mode                 |
-| `gcContent`   | `number` (0–1)                  | GC fraction for `RANDOM` mode                    |
-| `fillType`    | `'WHOLE' \| 'ONLY_EMPTY'`       | Whether to overwrite existing bases or skip them |
-| `fillResults` | `{ leftover, missing }[]`       | Feedback written back after each fill            |
+| Field         | Values                                    | Meaning                                          |
+| ------------- | ----------------------------------------- | ------------------------------------------------ |
+| `mode`        | `'RANDOM' \| 'BASE' \| 'SEQ' \| 'REMOVE'` | What to apply on click                           |
+| `base`        | `DnaBase`                                 | The one base `BASE` mode writes                  |
+| `sequence`    | `string`                                  | Explicit sequence for `SEQ` mode                 |
+| `gcContent`   | `number` (0–1)                            | GC fraction for `RANDOM` mode                    |
+| `fillType`    | `'WHOLE' \| 'ONLY_EMPTY'`                 | Whether to overwrite existing bases or skip them |
+| `fillResults` | `{ leftover, missing }[]`                 | Feedback written back after each fill            |
 
 `fillType === 'ONLY_EMPTY'` causes the fill to skip any slot whose `seq` is already a non-`N` base, consuming sequence characters only for the empty (`N`) positions. The complement strand is updated only for the slots that were actually written.
+
+`RANDOM` + `ONLY_EMPTY` takes a separate path: `fillEmptyAndHighlight` (`tools/sequenceFill.ts`) → `fillEmptySequenceCmd` → `Part.fillEmptySequence`, which never changes an assigned base on either strand (see `docs/dna-model.md` § Empty-only random fill). The Sequence panel's **Fill empty** button uses the same helper over `emptyFillTargets` (segments owning selected ends, whole oligos with the OLIGO toggle, or every real oligo when nothing is selected; SCAF/STAP filters both). `BASE` mode (the panel's **Custom** tab → **One base**) passes `sequenceContext.base` through the same helper: a click fills the clicked staple segment/oligo, and its button runs over `emptyFillTargets(..., { staplesOnly: true })`. One base is for staple overhangs and spacers, so the scaffold is never a target there whatever the SCAF toggle says (a click on it only toasts), and `fillType` does not apply: it always fills empty bases only. Mirror clicks are refused before any sequence mutation, and so are whole-oligo `SEQ` and `RANDOM` (not `ONLY_EMPTY`) clicks on a circular oligo: those fills start at the free 5' end, so the tool toasts `CIRCULAR_FILL_ERROR` instead (segment fills, empty-only random, `BASE` and `REMOVE` work base by base and stay allowed). Conflicting pairing constraints leave target bases empty and are reported in the panel. The result is stored as `strandCtx.recentFill` for `RecentFillMarkers`; `EditorViewContext.activeRecentFill` hides it once `historyStack.revision` moves on or the mode leaves `SEQUENCE` for anything but `PAN` (`keepsRecentFill`): panning to inspect a fill must not end it.
+
+Every other click fill (Random whole, Preset/Custom whole or empty-only) runs inside `withFillHighlight`, which snapshots every strand cell's bases before and after the command and stores the cells that gained a base (opposite strands and mirror copies included) as the same `recentFill`. Remove does not highlight.
 
 ---
 
@@ -235,15 +247,15 @@ The DRAW tool supports two gestures:
 
 `connectingEnd` and `Part.createCrossover` each enforce a set of invariants. The table below lists every rejection, where it is enforced, and the user-visible outcome.
 
-| Condition                                                           | Enforced in            | Outcome                               |
-| ------------------------------------------------------------------- | ---------------------- | ------------------------------------- |
-| Target bp is a **skip** (`slot.seq.length === 0`)                   | `connectingEnd`        | `toast.warning` + operation cancelled |
-| Target bp is an **insert** (`slot.seq.length > 1`)                  | `connectingEnd`        | `toast.warning` + operation cancelled |
-| Source oligo has no free 3′ end                                     | `Part.createCrossover` | throws `Error`                        |
-| Source and target are the **same segment** of the same oligo        | `Part.createCrossover` | throws `Error`                        |
-| Either oligo does not belong to this `Part`                         | `Part.createCrossover` | throws `Error`                        |
-| Target position is the oligo's own **3′ end**                       | `Part.createCrossover` | throws `Error`                        |
-| Connection would produce a **one-nucleotide segment** at the 5′ end | `Part.createCrossover` | throws `Error`                        |
+| Condition                                                           | Enforced in            | Outcome                                |
+| ------------------------------------------------------------------- | ---------------------- | -------------------------------------- |
+| Target bp is a **skip** (`slot.seq.length === 0`)                   | `connectingEnd`        | `notify.warning` + operation cancelled |
+| Target bp is an **insert** (`slot.seq.length > 1`)                  | `connectingEnd`        | `notify.warning` + operation cancelled |
+| Source oligo has no free 3′ end                                     | `Part.createCrossover` | throws `Error`                         |
+| Source and target are the **same segment** of the same oligo        | `Part.createCrossover` | throws `Error`                         |
+| Either oligo does not belong to this `Part`                         | `Part.createCrossover` | throws `Error`                         |
+| Target position is the oligo's own **3′ end**                       | `Part.createCrossover` | throws `Error`                         |
+| Connection would produce a **one-nucleotide segment** at the 5′ end | `Part.createCrossover` | throws `Error`                         |
 
 Rejections thrown by `Part.createCrossover` are caught by `connectingEnd`'s `try/finally` block, which always calls `cleanupConnecting` to remove the preview regardless of outcome.
 
@@ -261,13 +273,13 @@ REGION_HEADER → CS_CURSOR → VH_TAG → VH_GRID → END → XOVER → OLIGO �
 
 `REGION_HEADER` runs first so clicks on the collapse/expand affordance never fall through to strand-body selection.
 
-After `END`, `SEGMENT`, or `OLIGO` handle a `down`, the `WITH_SELECTION` handler is also tried — it manages drag-to-move for whatever was just selected.
+After `END`, `SEGMENT`, or `OLIGO` handle a `down`, the `WITH_SELECTION` handler is also tried — it manages drag-to-move for whatever was just selected. It is skipped when `editorViewContext.canEditActivePart` is false (a linked, read-only Part; `docs/linked-parts.md`), so Select there only selects.
 
 ### Sub-handler responsibilities
 
 | Handler          | Trigger                                 | What it does                                                                        |
 | ---------------- | --------------------------------------- | ----------------------------------------------------------------------------------- |
-| `onRegionHeader` | click on region collapse/expand strip   | Toggle region collapse; runs first in priority order                                |
+| `onRegionHeader` | click on region collapse/expand strip   | Activate / toggle collapse; plane icon; move up/down buttons; runs first            |
 | `onCsCursor`     | click/drag on cross-section cursor line | Move the cross-section cursor                                                       |
 | `onVhTag`        | click/drag on a VH label                | Select / reorder VHs                                                                |
 | `onGrid`         | pointer on an empty `VH_GRID` cell      | Tracks the active row/bp for the cross-section cursor; does not capture the gesture |
@@ -294,7 +306,7 @@ sequence mismatch against its complementary strand via
 `OligoSegment.mismatchedBps()` — a translate carries sequence along rather
 than blanking it (`docs/dna-model.md` § Sequence mismatch detection), so this
 is possible even though the move itself succeeded. If so, it shows one
-`toast.warning(...)` for the whole batch pointing at the StrandView's
+`notify.warning(...)` for the whole batch pointing at the StrandView's
 "Warnings → sequence mismatch" toggle (`docs/editor-strand-viewer.md`), rather
 than throwing — this is advisory, not a validation failure.
 
@@ -419,10 +431,12 @@ More structured transient elements (selection boxes, move previews) go through `
 
 ## Boundaries / Don'ts
 
+- **A tool that newly allows or forbids a design state changes a design check.** E.g. letting the skip tool act on crossover sites must relax `skip-insert-on-crossover`; see `design-guards.md` § Changing the checks.
+
 - **Don't mutate the model from a tool directly.** Call a command from `src/lib/commands/*` so the change goes through `historyStack.tx(...)` and lands on the undo stack.
 - **Don't read `editorMode` synchronously from `setMode`.** The controller polls `getMode()` on each event; `onExit` / `onEnter` fire on the next pointer event. If a mode change must run setup before the user clicks, do it in the component that flipped the mode.
 - **Don't call hit-testing inside a `move`/`up` phase that is already captured.** Once a sub-handler returns `true` from `down`, it owns the gesture — re-running priority dispatch will desync state.
-- **Don't add stage-level Konva listeners from a tool.** Use `mountOverlay` / `unmountOverlay` and clean up in `onExit` / `cancel`. Stage-level listeners survive mode changes and leak.
+- **Don't add stage-level Konva listeners from a tool.** Draw transient shapes on `ctx.overlay` and clean up in `onExit` / `cancel`. Stage-level listeners survive mode changes and leak.
 - **Don't store DOM references on the controller.** Every tool's transient state lives in its own closure or in `ctx.overlay` / `strandCtx.tempParts`.
 - **Plane viewers do not use this tool stack.** `FreeformViewer.svelte` and `HelixViewer.svelte` handle Konva pointer events directly. They still observe `editorMode`, but adding to `canvasEditor/tools/*` will not affect them.
 - **`PAN` is a stage-level mode, not a tool.** Don't try to register a Tool with `name: 'PAN'`.

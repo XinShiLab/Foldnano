@@ -1,3 +1,18 @@
+<script lang="ts" module>
+	import type { PythonPlugin } from '$lib/plugin/types';
+
+	/** Whether this component would render anything for `plugin`; keep in sync with its sections. */
+	export function hasRunOutput(plugin: PythonPlugin, pendingApplyPluginId: string | null): boolean {
+		return (
+			plugin.status === 'error' ||
+			plugin.logs.length > 0 ||
+			plugin.pluginResult != null ||
+			Object.keys(plugin.artifacts).length > 0 ||
+			pendingApplyPluginId === plugin.manifest.id
+		);
+	}
+</script>
+
 <script lang="ts">
 	import { Download, X } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -6,7 +21,6 @@
 	import { getEditorDocumentSession } from '../context/EditorDocumentSession.svelte';
 	import PluginDiffPreview from './PluginDiffPreview.svelte';
 	import { RUN_FAILED_WITHOUT_MESSAGE } from '$lib/plugin/PluginCoordinator.svelte';
-	import type { PythonPlugin } from '$lib/plugin/types';
 
 	let { plugin }: { plugin: PythonPlugin } = $props();
 
@@ -15,14 +29,18 @@
 	const coordinator = $derived(editorCtx.pluginCoordinator);
 	const currentDocId = $derived(session.currentDoc.id);
 	const currentPartFingerprint = $derived(
-		session.currentDoc.parts.length > 0
-			? JSON.stringify(session.currentDoc.parts[0].toJSON())
-			: null
+		editorCtx.activePart ? JSON.stringify(editorCtx.activePart.toJSON()) : null
 	);
 	const pluginResultJson = $derived(
 		plugin.pluginResult ? JSON.stringify(plugin.pluginResult, null, 2) : null
 	);
 	const isPending = $derived(coordinator.pendingApply?.pluginId === plugin.manifest.id);
+	// A linked Part is read-only: its result can be looked at but not applied.
+	const linkedPartName = $derived.by(() => {
+		const partId = coordinator.pendingApply?.partId;
+		const target = editorCtx.currentDoc.parts.find((p) => p.id === partId);
+		return target?.source ? target.name : null;
+	});
 	const isPendingStale = $derived(
 		Boolean(
 			isPending &&
@@ -81,7 +99,7 @@
 <div class="flex min-h-0 flex-col gap-3">
 	{#if plugin.status === 'error'}
 		<div
-			class="rounded border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+			class="rounded border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive select-text"
 		>
 			<div>{plugin.errorMessage || RUN_FAILED_WITHOUT_MESSAGE}</div>
 			{#if plugin.errorTraceback}
@@ -107,7 +125,9 @@
 				{#if hasConsole}
 					<Tabs.Content value="console" class="mt-0 p-0 pt-3">
 						<div class="rounded border border-border bg-muted px-3 py-2">
-							<div class="max-h-40 overflow-y-auto font-mono text-[11px] text-muted-foreground">
+							<div
+								class="max-h-40 overflow-y-auto font-mono text-[11px] text-muted-foreground select-text"
+							>
 								{#each plugin.logs as line, i (i)}
 									<div>{line}</div>
 								{/each}
@@ -120,7 +140,7 @@
 					<Tabs.Content value="result" class="mt-0 p-0 pt-3">
 						<div class="rounded border border-border bg-background px-3 py-2">
 							<pre
-								class="max-h-40 overflow-y-auto text-[11px] whitespace-pre-wrap">{pluginResultJson}</pre>
+								class="max-h-40 overflow-y-auto text-[11px] whitespace-pre-wrap select-text">{pluginResultJson}</pre>
 						</div>
 					</Tabs.Content>
 				{/if}
@@ -177,6 +197,7 @@
 								onConfirm={() => coordinator.confirmApply(plugin.manifest.id)}
 								onCancel={() => coordinator.cancelApply(plugin.manifest.id)}
 								readOnly={!editorCtx.isTabOwner}
+								{linkedPartName}
 							/>
 						{/if}
 					</Tabs.Content>
@@ -184,7 +205,9 @@
 			</Tabs.Root>
 		{:else if hasConsole}
 			<div class="rounded border border-border bg-muted px-3 py-2">
-				<div class="max-h-40 overflow-y-auto font-mono text-[11px] text-muted-foreground">
+				<div
+					class="max-h-40 overflow-y-auto font-mono text-[11px] text-muted-foreground select-text"
+				>
 					{#each plugin.logs as line, i (i)}
 						<div>{line}</div>
 					{/each}
@@ -193,7 +216,7 @@
 		{:else if hasResult}
 			<div class="rounded border border-border bg-background px-3 py-2">
 				<pre
-					class="max-h-40 overflow-y-auto text-[11px] whitespace-pre-wrap">{pluginResultJson}</pre>
+					class="max-h-40 overflow-y-auto text-[11px] whitespace-pre-wrap select-text">{pluginResultJson}</pre>
 			</div>
 		{:else if hasArtifacts}
 			<div class="rounded border border-border bg-background px-3 py-2">
@@ -242,6 +265,7 @@
 					onConfirm={() => coordinator.confirmApply(plugin.manifest.id)}
 					onCancel={() => coordinator.cancelApply(plugin.manifest.id)}
 					readOnly={!editorCtx.isTabOwner}
+					{linkedPartName}
 				/>
 			{/if}
 		{/if}

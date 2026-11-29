@@ -17,7 +17,9 @@
 		ChevronDown,
 		Axis3d,
 		CirclePile,
+		Pyramid,
 		Shapes,
+		Film,
 		ChartBar,
 	} from '@lucide/svelte/icons';
 	import type { GizmoMode } from './transformGizmo';
@@ -36,13 +38,34 @@
 		type RbsDiagnostics,
 	} from './view3DToolbarState';
 	import { help } from '$lib/components/help/help';
-	import { getEditorViewContext } from '../context/EditorViewContext.svelte';
+	import {
+		offersAssemblyExport,
+		simulationExportParts,
+		type SimulationExportRequest,
+		type SimulationExportScope,
+	} from '$lib/model/io/assemblyNtModel';
+	import { scrollStrip } from '$lib/components/scroll-strip/scroll-strip';
+	import {
+		getEditorViewContext,
+		type View3DToolPanelMode,
+	} from '../context/EditorViewContext.svelte';
 
 	const editorCtx = getEditorViewContext();
-	const hasMirrors = $derived(
-		[...(editorCtx.currentDoc?.parts[0]?.oligos ?? [])].some((o) => o.isMirror)
+	const hasAssembly = $derived(offersAssemblyExport(editorCtx.currentDoc));
+	let wholeAssembly = $state(true);
+	const exportScope = $derived<SimulationExportScope>(
+		hasAssembly && wholeAssembly ? 'assembly' : 'activePart'
 	);
+	const exportParts = $derived(
+		simulationExportParts(editorCtx.currentDoc, exportScope, editorCtx.activePart)
+	);
+	// Offered for whatever the export holds, so mirrors in another visible Part can be included.
+	const hasMirrors = $derived(exportParts.some((p) => [...p.oligos].some((o) => o.isMirror)));
 	let includeMirrors = $state(false);
+	const simulationRequest = $derived<SimulationExportRequest>({
+		includeMirrors: hasMirrors && includeMirrors,
+		scope: exportScope,
+	});
 
 	interface Props {
 		showVH: boolean;
@@ -59,7 +82,7 @@
 		solverParams: SolverParams;
 		showCoordinateAxis: boolean;
 		showPlanes: boolean;
-		toolPanelMode: 'inspector' | 'overlays';
+		toolPanelMode: View3DToolPanelMode;
 		selectedPlaneId?: string | null;
 		gizmoMode: GizmoMode;
 		showStats: boolean;
@@ -69,8 +92,8 @@
 		onClearRelaxed?: () => void;
 		onDownload?: () => void;
 		onExportGlb?: () => void;
-		onExportOxDna?: (opts?: { includeMirrors?: boolean }) => void;
-		onExportMrdna?: (opts?: { includeMirrors?: boolean }) => void;
+		onExportOxDna?: (request?: SimulationExportRequest) => void;
+		onExportMrdna?: (request?: SimulationExportRequest) => void;
 	}
 
 	let {
@@ -166,11 +189,20 @@
 	function toggleOverlayPanel() {
 		toolPanelMode = toolPanelMode === 'overlays' ? 'inspector' : 'overlays';
 	}
+
+	function toggleMeshPanel() {
+		toolPanelMode = toolPanelMode === 'mesh' ? 'inspector' : 'mesh';
+	}
+
+	function toggleReplayPanel() {
+		toolPanelMode = toolPanelMode === 'replay' ? 'inspector' : 'replay';
+	}
 </script>
 
 <div class="flex h-8 min-w-0 flex-1 items-center overflow-hidden">
 	<div
 		class="flex min-w-0 flex-1 scrollbar-none items-center gap-x-1 overflow-x-auto overflow-y-hidden px-2 [&::-webkit-scrollbar]:hidden"
+		{@attach scrollStrip}
 	>
 		<ButtonGroup.Root class="shrink-0">
 			<Button
@@ -202,6 +234,36 @@
 				<Shapes />
 				<span>3D Overlay</span>
 			</Button>
+			<Button
+				variant={toolPanelMode === 'replay' ? 'default' : 'outline'}
+				size="sm"
+				title={toolPanelMode === 'replay' ? 'Leave oxDNA replay' : 'Replay an oxDNA trajectory'}
+				onclick={toggleReplayPanel}
+				{@attach help({
+					title: 'Replay oxDNA',
+					text: 'Play back an oxDNA trajectory simulated from this design’s oxDNA export, coloured like your strands. Switches the tool panel to oxDNA Replay.',
+					doc: 'simulation-export',
+				})}
+			>
+				<Film />
+				<span>Replay oxDNA</span>
+			</Button>
+			{#if editorCtx.activeRegion?.supportsReferenceGeometry}
+				<Button
+					variant={toolPanelMode === 'mesh' ? 'default' : 'outline'}
+					size="sm"
+					title={toolPanelMode === 'mesh' ? 'Show 3D inspector panel' : 'Show reference mesh panel'}
+					onclick={toggleMeshPanel}
+					{@attach help({
+						title: 'Reference Mesh',
+						text: 'Add, replace or remove the reference mesh of this wireframe region. Switches the tool panel to Reference Mesh.',
+						doc: 'wireframe',
+					})}
+				>
+					<Pyramid />
+					<span>Mesh</span>
+				</Button>
+			{/if}
 		</ButtonGroup.Root>
 
 		<Separator.Root orientation="vertical" class="h-5" />
@@ -517,21 +579,33 @@
 						<span>GLB</span>
 					</DropdownMenu.Item>
 					<DropdownMenu.Item
-						onclick={() => onExportOxDna?.({ includeMirrors })}
-						disabled={!onExportOxDna}
+						onclick={() => onExportOxDna?.(simulationRequest)}
+						disabled={!onExportOxDna || exportParts.length === 0}
 					>
 						<FileDown />
 						<span>oxDNA</span>
 					</DropdownMenu.Item>
 					<DropdownMenu.Item
-						onclick={() => onExportMrdna?.({ includeMirrors })}
-						disabled={!onExportMrdna}
+						onclick={() => onExportMrdna?.(simulationRequest)}
+						disabled={!onExportMrdna || exportParts.length === 0}
 					>
 						<FileDown />
 						<span>mrDNA</span>
 					</DropdownMenu.Item>
-					{#if hasMirrors}
+					{#if hasMirrors || hasAssembly}
 						<DropdownMenu.Separator />
+					{/if}
+					{#if hasAssembly}
+						<DropdownMenu.CheckboxItem bind:checked={wholeAssembly} closeOnSelect={false}>
+							All visible instances (oxDNA / mrDNA)
+						</DropdownMenu.CheckboxItem>
+						{#if exportParts.length === 0}
+							<DropdownMenu.Label class="text-xs font-normal text-muted-foreground">
+								No instance is visible: show one to export it.
+							</DropdownMenu.Label>
+						{/if}
+					{/if}
+					{#if hasMirrors}
 						<DropdownMenu.CheckboxItem bind:checked={includeMirrors} closeOnSelect={false}>
 							Include mirror copies (oxDNA / mrDNA)
 						</DropdownMenu.CheckboxItem>

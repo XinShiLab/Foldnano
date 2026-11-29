@@ -13,6 +13,16 @@
 
 	const ctx = getEditorViewContext();
 	const activeViewer = $derived(ctx.activeViewer);
+	const editorMode = $derived(ctx.editorMode);
+	// A popped-out editor lives in its own window, which the overlay does not cover.
+	const codeEditorOpen = $derived.by(() => {
+		if (!ctx.showSidePanel || !ctx.sidePanelTab.startsWith('plugin:')) return false;
+		const pluginId = ctx.sidePanelTab.slice('plugin:'.length);
+		const plugin = ctx.pluginRegistry.get(pluginId);
+		return (
+			plugin?.manifest.sidePanel?.type === 'codeEditor' && !ctx.poppedOutPluginPanels.has(pluginId)
+		);
+	});
 
 	let expanded = $state(rememberedExpanded);
 
@@ -31,6 +41,14 @@
 		{ keys: [panMod, 'hold'], label: 'Temporary pan' },
 		{ keys: ['?'], label: 'Toggle this help' },
 		{ keys: ['Esc'], label: 'Close help' },
+	];
+
+	const codeEditorShortcuts = [
+		{ keys: [mod, '↵'], label: 'Run script' },
+		{ keys: ['Ctrl', 'Space'], label: 'Show completions' },
+		{ keys: [mod, '/'], label: 'Toggle comment' },
+		{ keys: [panMod, '↑/↓'], label: 'Move line' },
+		{ keys: [mod, '⇧', 'K'], label: 'Delete line' },
 	];
 
 	const modeShortcuts = [
@@ -60,7 +78,82 @@
 		{ key: 'd', label: 'Segments' },
 		{ key: 'o', label: 'Oligos' },
 	];
+
+	const strandNavShortcuts = [
+		{ keys: ['←↑↓→'], label: 'Pan view' },
+		{ keys: ['⇧', '←↑↓→'], label: 'Pan view faster' },
+	];
+
+	// Canvas gestures have no DOM control to hang a hover card on, so they are listed here.
+	const strandMouseRows = $derived([
+		...(editorMode === 'SELECT'
+			? [
+					{ keys: ['⇧', 'Click'], label: 'Add to selection' },
+					{ keys: ['Double-click'], label: 'Collapse region (header)' },
+				]
+			: []),
+		...(editorMode === 'SKIP' || editorMode === 'INSERT'
+			? [
+					{
+						keys: ['Double-click'],
+						label: `Remove ${editorMode === 'SKIP' ? 'skip' : 'insertion'}`,
+					},
+				]
+			: []),
+		{ keys: ['Right-click'], label: 'More actions' },
+	]);
+
+	const planeMouseRows = $derived.by(() => {
+		if (activeViewer !== 'HELIX' || !ctx.activeRegion) return [];
+		if (!ctx.activeRegion.supportsPlaneViewEditing) {
+			return editorMode === 'SELECT'
+				? [
+						{ keys: ['Click'], label: 'Select helix' },
+						{ keys: ['Drag'], label: 'Box-select' },
+						{ keys: ['⇧', 'Click'], label: 'Toggle selection' },
+					]
+				: [];
+		}
+		if (editorMode === 'DRAW') {
+			return ctx.activeRegion.supportsFreeformPlacement
+				? [
+						{ keys: ['Drag'], label: 'Draw in-plane helix' },
+						{ keys: ['Double-click'], label: 'Add perpendicular helix' },
+						{ keys: ['Click'], label: 'Fill perpendicular helix' },
+						{ keys: ["Click 3'", "Click 5'"], label: 'Connect free ends' },
+					]
+				: [
+						{ keys: ['Click'], label: 'Add helix (empty cell)' },
+						{ keys: ['Double-click'], label: 'Fill empty helix' },
+					];
+		}
+		if (editorMode === 'SELECT') {
+			return [
+				{ keys: ['Drag'], label: 'Move helix or box-select' },
+				{ keys: ['⇧', 'Click'], label: 'Toggle selection' },
+			];
+		}
+		return [];
+	});
 </script>
+
+{#snippet chordSection(title: string, rows: { keys: string[]; label: string }[])}
+	<section class="mt-3">
+		<h3 class="mb-1.5 text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+			{title}
+		</h3>
+		{#each rows as s (s.label)}
+			<div class="flex items-center justify-between py-0.5">
+				<span class="text-xs text-foreground">{s.label}</span>
+				<span class="flex gap-0.5">
+					{#each s.keys as k (k)}
+						<Kbd.Root>{k}</Kbd.Root>
+					{/each}
+				</span>
+			</div>
+		{/each}
+	</section>
+{/snippet}
 
 {#snippet section(title: string, rows: { key: string; label: string }[])}
 	<section class="mt-3">
@@ -103,25 +196,19 @@
 	</p>
 
 	{#if expanded}
-		<section class="mt-3">
-			<h3 class="mb-1.5 text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
-				Global
-			</h3>
-			{#each globalShortcuts as s (s.label)}
-				<div class="flex items-center justify-between py-0.5">
-					<span class="text-xs text-foreground">{s.label}</span>
-					<span class="flex gap-0.5">
-						{#each s.keys as k (k)}
-							<Kbd.Root>{k}</Kbd.Root>
-						{/each}
-					</span>
-				</div>
-			{/each}
-		</section>
+		{@render chordSection('Global', globalShortcuts)}
+		{#if codeEditorOpen}
+			{@render chordSection('Script Editor', codeEditorShortcuts)}
+		{/if}
 
 		{@render section('Editor Modes', modeShortcuts)}
 		{#if activeViewer === 'STRAND'}
+			{@render chordSection('Strand View', strandNavShortcuts)}
+			{@render chordSection('Strand View Mouse', strandMouseRows)}
 			{@render section('Selection Filters', filterShortcuts)}
+		{/if}
+		{#if planeMouseRows.length > 0}
+			{@render chordSection('Plane View Mouse', planeMouseRows)}
 		{/if}
 		{#if activeViewer === 'VIEW3D'}
 			{@render section('3D View', view3DShortcuts)}

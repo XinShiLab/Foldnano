@@ -3,8 +3,9 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { toast } from 'svelte-sonner';
+	import { notify } from '$lib/notifications/notify.svelte';
 	import { getEditorViewContext } from '../context/EditorViewContext.svelte';
+	import { exportBaseName } from '$lib/model/io/designFileName';
 	import type { Part } from '$lib/model/Part';
 	import type Oligo from '$lib/model/Oligo';
 	import type { SegmentEnd } from '$lib/model/Oligo';
@@ -119,7 +120,7 @@
 			}
 		}
 		await navigator.clipboard.writeText(lines.join('\n'));
-		toast.success('Histogram data copied to clipboard');
+		notify.success('Histogram data copied to clipboard');
 	}
 
 	// Per-scaffold circular overrides: linear scaffolds the user wants to treat as circular.
@@ -158,7 +159,7 @@
 		const blob = new Blob([str], { type: 'image/svg+xml;charset=utf-8' });
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement('a');
-		link.download = `scaffold-map-${part.name ?? 'design'}.svg`;
+		link.download = exportBaseName(ctx.currentDoc.name, '_scaffold-map.svg');
 		link.href = url;
 		document.body.appendChild(link);
 		link.click();

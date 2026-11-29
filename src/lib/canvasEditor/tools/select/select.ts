@@ -1,10 +1,10 @@
-import type { PointerEventType, PointerEvt, Tool } from '..';
+import type { PointerEventType, Tool } from '..';
 import type { Category, HitResult, LeafTarget } from '../../core/modes';
 import type { ViewContext } from '../../core/views';
 import { createEndHandler } from './handlers/onEnd';
 import { removeMoveEndBox } from './handlers/movingEndsOps';
 import type { HandlerInstance, WorldPt } from '../types';
-import { allowedByUserFilter } from './selectUtils';
+import { filterHitsByUserFilter } from './selectUtils';
 import { createEmptyHandler, hideMarquee } from './handlers/onEmpty';
 import { createSegmentHandler } from './handlers/onSegment';
 import { createOligoHandler } from './handlers/onOligo';
@@ -48,13 +48,7 @@ function byPriority(a: HitResult, b: HitResult) {
 function filteredHits(ctx: ViewContext, world: WorldPt, directTargetId?: string) {
 	const hits = ctx.hit.hitAt(world, directTargetId);
 	if (ctx.strandCtx.selectionFilter.size === 0) return hits; // no filtering
-	return hits
-		.filter(
-			(h) =>
-				allowedByUserFilter(h.kind, () => ctx.strandCtx.selectionFilter) ||
-				allowedByUserFilter(h.category || 'UNKNOWN', () => ctx.strandCtx.selectionFilter) // TODO: adjust as needed
-		)
-		.sort(byPriority);
+	return filterHitsByUserFilter(hits, ctx.strandCtx.selectionFilter).sort(byPriority);
 }
 
 /* ===================== Handlers (each with private state) ===================== */
@@ -104,7 +98,6 @@ export function SelectTool(): Tool {
 					active.reset?.();
 					active = null;
 					activeHit = null;
-					// console.log('SelectTool: cleared active handler on ', type);
 				}
 				return;
 			}
@@ -118,9 +111,6 @@ export function SelectTool(): Tool {
 			// Walk hits by priority and try handlers
 			for (const hit of hits) {
 				const key = hit.kind as string;
-				// if(type === 'down') {
-				//   console.log(`SelectTool: trying handler for kind ${key} on event ${type}`, evt, hit);
-				// }
 				const handler = instances.get(key) ?? wildcard;
 				if (!handler) continue;
 
@@ -133,7 +123,8 @@ export function SelectTool(): Tool {
 				const handled = fn(evt, ctx, hit);
 				let selHandled = false;
 				let selHandler: HandlerInstance | null = null;
-				if (needSelectionHandler.includes(key)) {
+				// Dragging the selection moves strands: not on a read-only (linked) Part.
+				if (needSelectionHandler.includes(key) && ctx.editorCtx.canEditActivePart) {
 					selHandler = instances.get('WITH_SELECTION') || null;
 					const selFn = selHandler?.[type];
 					if (selFn) {
@@ -165,14 +156,5 @@ export function SelectTool(): Tool {
 			hideMarquee(ctx);
 			removeMoveEndBox(ctx);
 		},
-	};
-}
-
-/* ===================== Utilities (stubs or real ones) ===================== */
-
-export function modifiers(evt: PointerEvt) {
-	return {
-		multi: !!(evt.shiftKey || evt.ctrlKey || evt.metaKey),
-		precise: !!evt.altKey,
 	};
 }

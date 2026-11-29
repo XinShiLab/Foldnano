@@ -1,153 +1,215 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
-	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import Code2 from '@lucide/svelte/icons/code-2';
-	import FileImage from '@lucide/svelte/icons/file-image';
-	import FileJson from '@lucide/svelte/icons/file-json';
-	import FileOutput from '@lucide/svelte/icons/file-output';
-	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import GitFork from '@lucide/svelte/icons/git-fork';
-	import Grid3x3 from '@lucide/svelte/icons/grid-3x3';
-	import HardDrive from '@lucide/svelte/icons/hard-drive';
-	import Puzzle from '@lucide/svelte/icons/puzzle';
-	import Rotate3d from '@lucide/svelte/icons/rotate-3d';
-	import Waypoints from '@lucide/svelte/icons/waypoints';
 
 	import AlphaAccessGate from '$lib/components/AlphaAccessGate.svelte';
 	import Hero3D from '$lib/components/landing/Hero3D.svelte';
 	import fn from '$lib/assets/fn.svg';
 	import heroIllustration from '$lib/assets/landing/hero-illustration.svg';
+	import LandingIllustration, {
+		type HighlightKind,
+		type ThemeKind,
+	} from '$lib/components/landing/LandingIllustration.svelte';
+	import editorExample from '$lib/assets/landing/showcase/editor-example.webp';
+	import oxdnaReplay from '$lib/assets/landing/showcase/oxdna-replay.webp';
+	import { CITATION_URL } from '$lib/support/support';
 
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
-	// Featured design rendered in the hero (static asset in /static). Swap to change the hero structure.
 	const HERO_DESIGN_URL = '/hero-design.json';
-
-	// Public repo URL does not exist yet; swap to the public GitHub URL at release.
 	const GITHUB_URL = 'https://github.com/XinShiLab/foldnano';
 
-	const PLUGIN_DOCS = resolve('/docs/plugin-development/plugin-quickstart');
+	const exampleHref = $derived(
+		`${resolve('/editor')}?url=${encodeURIComponent(new URL(HERO_DESIGN_URL, page.url).href)}`
+	);
 
 	// Read-only illustrative snippet; not executed, no highlighter dependency.
-	const codeSample = `part = doc.active_part()
-for vh in part.virtual_helices():
-    vh.extend(21)`;
+	const codeSample = `part = load_part(ctx.get_part_as_foldnano_json(), ctx.active_region_id)
+region = part.get_region(ctx.active_region_id)
+region.increase_length_by(region.step)
+ctx.set_result_mutation_log(part.mutation_log)`;
 
-	type Accent = 'green' | 'blue';
-	interface FeatureCard {
-		kind: 'text' | 'code';
-		span: string; // lg column span
-		icon?: typeof HardDrive;
-		pre?: string;
-		hi: string;
-		post?: string;
-		accent: Accent;
+	type TokenKind = 'kw' | 'fn' | 'attr' | 'str' | 'num' | 'com' | 'punct' | 'plain';
+	interface CodeToken {
+		text: string;
+		kind: TokenKind;
+	}
+	const PY_KEYWORDS = new Set(
+		'and as class def elif else False for from if import in is lambda None not or pass return True while with yield'.split(
+			' '
+		)
+	);
+	const PY_TOKEN_RE =
+		/(#.*)|('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)|(\s+)|(.)/g;
+
+	function tokenizePython(src: string): CodeToken[] {
+		const tokens: CodeToken[] = [];
+		for (const m of src.matchAll(PY_TOKEN_RE)) {
+			const [text, com, str, num, ident, space] = m;
+			let kind: TokenKind = 'punct';
+			if (com) kind = 'com';
+			else if (str) kind = 'str';
+			else if (num) kind = 'num';
+			else if (space) kind = 'plain';
+			else if (ident) {
+				const end = m.index + text.length;
+				if (PY_KEYWORDS.has(text)) kind = 'kw';
+				else if (src[end] === '(') kind = 'fn';
+				else if (src[m.index - 1] === '.') kind = 'attr';
+				else kind = 'plain';
+			}
+			tokens.push({ text, kind });
+		}
+		return tokens;
+	}
+	const codeTokens = tokenizePython(codeSample);
+
+	interface Highlight {
+		kind: HighlightKind;
+		title: string;
 		body: string;
-		href?: string;
-		chips?: string[];
+		href: string;
+		experimental?: boolean;
 	}
 
-	const features: FeatureCard[] = [
+	// Order is deliberate: the two established features first, then the two newest.
+	const highlights: Highlight[] = [
 		{
-			kind: 'text',
-			span: 'lg:col-span-2',
-			icon: HardDrive,
-			pre: 'No installation, no registration.',
-			hi: ' Local-first.',
-			accent: 'green',
-			body: 'Runs entirely in your browser; designs live in local storage and never leave your machine unless you push them.',
+			kind: 'lattices',
+			title: 'Mix lattices',
+			body: 'Square, honeycomb, freeform, and wireframe regions in one scaffold.',
+			href: resolve('/docs/guide/views'),
 		},
 		{
-			kind: 'text',
-			span: 'lg:col-span-2',
-			icon: Grid3x3,
-			hi: 'Mix lattices',
-			post: ' and unlatticed regions',
-			accent: 'blue',
-			body: 'Square, honeycomb, and freeform regions coexist in a single scaffold.',
+			kind: 'plugins',
+			title: 'Python plugins',
+			body: 'Sandboxed Python plugins that run in the browser. No server, no setup.',
+			href: resolve('/docs/guide/plugins-for-users'),
 		},
 		{
-			kind: 'text',
-			span: 'lg:col-span-2',
-			icon: FileJson,
-			hi: 'Drop-in compatible',
-			post: ' with cadnano',
-			accent: 'green',
-			body: 'Import and export classic cadnano .json designs without conversion.',
+			kind: 'wireframe',
+			title: 'Wireframes from a mesh',
+			body: 'Drop in a .ply mesh and route it with a plugin such as pyDAEDALUS.',
+			href: resolve('/docs/guide/wireframe'),
+			experimental: true,
 		},
 		{
-			kind: 'text',
-			span: 'lg:col-span-2',
-			icon: Rotate3d,
-			pre: 'Built-in',
-			hi: ' 3D structure view',
-			accent: 'blue',
-			body: 'Inspect your design in 3D as you edit, with no export round-trip.',
-		},
-		{
-			kind: 'code',
-			span: 'lg:col-span-4',
-			icon: Code2,
-			hi: 'Edit programmatically',
-			post: ' with live 3D preview',
-			accent: 'green',
-			body: 'Script against the live design in Python, right in the browser.',
-		},
-		{
-			kind: 'text',
-			span: 'lg:col-span-2',
-			icon: GitBranch,
-			hi: 'Git(hub)-integrated',
-			post: ' version control',
-			accent: 'blue',
-			body: 'Sync designs to GitHub repos; history and collaboration that just work.',
-		},
-		{
-			kind: 'text',
-			span: 'lg:col-span-2',
-			icon: Puzzle,
-			hi: 'Python-in-browser',
-			post: ' plugin system',
-			accent: 'green',
-			body: 'Extend the editor with sandboxed Python plugins. No server required, no setup.',
-			href: PLUGIN_DOCS,
-		},
-		{
-			kind: 'text',
-			span: 'lg:col-span-2',
-			icon: Waypoints,
-			pre: 'Built-in',
-			hi: ' rigid-body simulation',
-			accent: 'blue',
-			body: 'Relax and optimize long bonds without leaving the editor.',
-		},
-		{
-			kind: 'text',
-			span: 'lg:col-span-3',
-			icon: FileOutput,
-			pre: 'Direct export for',
-			hi: ' oxDNA and mrDNA',
-			accent: 'green',
-			body: 'Generate simulation-ready files in one click.',
-			chips: ['oxDNA', 'mrDNA'],
-		},
-		{
-			kind: 'text',
-			span: 'lg:col-span-3',
-			icon: FileImage,
-			hi: 'Publication-ready',
-			post: ' design maps',
-			accent: 'blue',
-			body: 'Clean, vector design diagrams straight from the editor.',
+			kind: 'agent',
+			title: 'Bring your own agent',
+			body: 'A coding agent edits the open design; each change is checked and one undo step.',
+			href: resolve('/docs/plugin-development/agent-runs'),
+			experimental: true,
 		},
 	];
 
-	function accentClass(a: Accent): string {
-		return a === 'green' ? 'text-[var(--landing-green)]' : 'text-[var(--landing-blue)]';
+	interface ThemeItem {
+		title: string;
+		body: string;
+		href?: string;
 	}
+	interface Theme {
+		id: string;
+		eyebrow: string;
+		title: string;
+		items: ThemeItem[];
+		// 'illustration' (LandingIllustration's assembly/simulate drawings) is kept as a swap-in option.
+		media:
+			| { kind: 'image'; src: string; alt: string }
+			| { kind: 'illustration'; illustration: ThemeKind }
+			| { kind: 'code' };
+	}
+
+	const themes: Theme[] = [
+		{
+			id: 'design',
+			eyebrow: 'Design',
+			title: 'A modern CAD user experience',
+			media: {
+				kind: 'image',
+				src: editorExample,
+				alt: 'Foldnano editor with the plugins panel, a 3D view of a honeycomb bundle and a wireframe region, and the strand view with both regions',
+			},
+			items: [
+				{
+					title: 'A plugin hub in the editor',
+					body: 'Install curated and community Python tools, such as staple auto-break and wireframe routing, in one click. They run in your browser.',
+					href: resolve('/docs/guide/plugins-for-users'),
+				},
+				{
+					title: 'Assemblies and sticky ends',
+					body: 'Place linked copies of other designs and find complementary overhangs by sequence.',
+					href: resolve('/docs/guide/assemblies'),
+				},
+				{
+					title: 'Repeat groups',
+					body: 'Copy a unit once; every mirror follows each edit to the original.',
+					href: resolve('/docs/guide/duplicates-repeat-groups'),
+				},
+				{
+					title: 'Drop-in cadnano compatibility',
+					body: 'Open and save classic cadnano .json without conversion.',
+				},
+			],
+		},
+		{
+			id: 'simulate',
+			eyebrow: 'Inspect and export',
+			title: 'See the structure before you order it',
+			media: {
+				kind: 'image',
+				src: oxdnaReplay,
+				alt: 'An oxDNA trajectory replayed over a wireframe design in the 3D view',
+			},
+			items: [
+				{
+					title: 'Live 3D with overlays',
+					body: 'Inspect the design as you edit, and overlay PDB or mrDNA structures to check the fit.',
+					href: resolve('/docs/guide/3d-overlays'),
+				},
+				{
+					title: 'Rigid-body relax',
+					body: 'Relax long bonds between blocks without leaving the editor.',
+				},
+				{
+					title: 'oxDNA and mrDNA, both ways',
+					body: 'Export simulation-ready files, then replay oxDNA trajectories on your own strands.',
+					href: resolve('/docs/guide/simulation-export'),
+				},
+				{
+					title: 'Figures and reports',
+					body: 'Vector strand maps, circular scaffold maps, an oligo report, and sequence CSV.',
+					href: resolve('/docs/guide/oligo-report'),
+				},
+			],
+		},
+		{
+			id: 'extend',
+			eyebrow: 'Script and share',
+			title: 'Automate it, version it, build on it',
+			media: { kind: 'code' },
+			items: [
+				{
+					title: 'Script Lab',
+					body: 'Write Python against the open design; the result is one change you apply or undo.',
+					href: resolve('/docs/guide/script-lab'),
+				},
+				{
+					title: 'Version control with GitHub',
+					body: 'Save designs to your own repositories, with history and branches.',
+					href: resolve('/docs/guide/saving-github'),
+				},
+				{
+					title: 'Ship your method as a plugin',
+					body: 'Developing a design algorithm? Package your Python code as a plugin, as pyDAEDALUS and pyOrigamiBreak do, and anyone can run it in the browser from the Plugin Hub.',
+					href: resolve('/docs/plugin-development/plugin-quickstart'),
+				},
+			],
+		},
+	];
 
 	let scrolled = $state(false);
 	$effect(() => {
@@ -157,12 +219,12 @@ for vh in part.virtual_helices():
 		return () => window.removeEventListener('scroll', onScroll);
 	});
 
-	// Pause the hero 3D (spin + drag + render loop) while the feature cards
-	// overlay it; resume once the user scrolls back up to the hero.
-	let featuresEl = $state<HTMLElement>();
+	// Once content scrolls over the pinned 3D stage, pause the hero and fade it back,
+	// so the sections read on a calm background instead of over the model.
+	let overlayStartEl = $state<HTMLElement>();
 	let heroSuspended = $state(false);
 	$effect(() => {
-		const el = featuresEl;
+		const el = overlayStartEl;
 		if (!el) return;
 		const io = new IntersectionObserver((entries) => {
 			const e = entries[0];
@@ -177,12 +239,12 @@ for vh in part.virtual_helices():
 	<title>Foldnano: DNA nanostructure design in your browser</title>
 	<meta
 		name="description"
-		content="Free, open-source, local-first DNA origami design tool. Mix lattices, simulate, and export to oxDNA/mrDNA. No installation, no account."
+		content="Free, open-source, local-first DNA origami design tool. Mix lattices, run Python plugins, and export to oxDNA/mrDNA. No installation, no account."
 	/>
 	<meta property="og:title" content="Foldnano: DNA nanostructure design in your browser" />
 	<meta
 		property="og:description"
-		content="Free, open-source, local-first DNA origami design tool. Mix lattices, simulate, and export to oxDNA/mrDNA. No installation, no account."
+		content="Free, open-source, local-first DNA origami design tool. Mix lattices, run Python plugins, and export to oxDNA/mrDNA. No installation, no account."
 	/>
 	<meta property="og:type" content="website" />
 </svelte:head>
@@ -192,39 +254,45 @@ for vh in part.virtual_helices():
 	title="Beta Testing"
 	description="Foldnano is in beta testing. Enter your access code to continue."
 >
-	<div class="landing flex min-h-screen flex-col">
-		<!-- Header -->
+	<div class="landing flex min-h-screen flex-col overflow-x-clip">
 		<header
 			class="sticky top-0 z-50 transition-colors {scrolled
 				? 'border-b border-[var(--landing-border)] bg-[var(--landing-bg)]/80 backdrop-blur'
 				: 'border-b border-transparent'}"
 		>
-			<div class="mx-auto flex h-14 max-w-6xl items-center gap-4 px-6">
+			<div class="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:gap-4 sm:px-6">
 				<a
 					href={resolve('/')}
-					class="flex items-center gap-2 text-xl font-extrabold text-[var(--landing-ink)]"
+					class="flex shrink-0 items-center gap-2 text-lg font-extrabold text-[var(--landing-ink)] sm:text-xl"
 				>
-					<img src={fn} alt="" class="size-8" />
+					<img src={fn} alt="" class="size-7 sm:size-8" />
 					Foldnano
 				</a>
-				<nav class="ml-auto flex items-center gap-1 text-sm">
+				<nav class="ml-auto flex min-w-0 items-center gap-0 text-sm sm:gap-1">
 					<a
 						href={resolve('/docs')}
-						class="rounded-[10px] px-3 py-1.5 text-[var(--landing-muted)] transition-colors hover:text-[var(--landing-ink)]"
+						class="rounded-[10px] px-2 py-1.5 text-[var(--landing-muted)] transition-colors hover:text-[var(--landing-ink)] sm:px-3"
 					>
 						Docs
+					</a>
+					<!-- Hidden on the narrowest phones so the wordmark and Open Editor fit; Support stays in the footer -->
+					<a
+						href={resolve('/support')}
+						class="rounded-[10px] px-2 py-1.5 text-[var(--landing-muted)] transition-colors hover:text-[var(--landing-ink)] max-[399px]:hidden sm:px-3"
+					>
+						Support
 					</a>
 					<a
 						href={GITHUB_URL}
 						target="_blank"
 						rel="noopener"
-						class="flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-[var(--landing-muted)] transition-colors hover:text-[var(--landing-ink)]"
+						class="hidden items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-[var(--landing-muted)] transition-colors hover:text-[var(--landing-ink)] sm:flex"
 					>
 						<GitFork size={15} />GitHub
 					</a>
 					<a
 						href={resolve('/editor')}
-						class="ml-1 rounded-full bg-[var(--landing-blue)] px-4 py-1.5 font-semibold whitespace-nowrap text-white transition-opacity hover:opacity-90"
+						class="ml-1 rounded-full bg-[var(--landing-blue)] px-3 py-1.5 font-semibold whitespace-nowrap text-white transition-opacity hover:opacity-90 sm:px-4"
 					>
 						Open Editor
 					</a>
@@ -233,49 +301,49 @@ for vh in part.virtual_helices():
 		</header>
 
 		<main class="flex-1">
-			<!-- Hero + features share one stage: only the 3D render is pinned (md+);
-		     everything else (the frosted hero panel first, then the glass feature
-		     cards) scrolls up over it. Spin/drag pause once cards overlay the render.
-		     On < md everything falls back to a simple stacked flow (render on top). -->
 			<div class="relative">
-				<!-- Pinned 3D stage -->
-				<div class="mx-auto max-w-7xl px-4 md:sticky md:top-14 md:px-6">
+				<!-- Pinned 3D stage (md+); dimmed and paused once the sheet covers it -->
+				<div
+					class="mx-auto max-w-7xl px-4 transition-opacity duration-500 md:sticky md:top-14 md:px-6 {heroSuspended
+						? 'md:opacity-60'
+						: ''}"
+				>
 					<div class="relative h-72 sm:h-96 md:h-[calc(100vh-3.5rem)]">
+						<!-- Below md the text sits under the stage: crop the poster to its drawing (right side) instead of letterboxing it -->
 						<Hero3D
 							illustration={heroIllustration}
 							designUrl={HERO_DESIGN_URL}
-							alt="Illustration of a DNA origami virtual helix lattice"
+							alt="Line drawing of a DNA design in strand-view style, with lattice cross-sections and a wireframe triangle"
 							fill
 							suspended={heroSuspended}
+							posterFit="object-cover object-[95%_50%] md:object-contain md:object-center"
 						/>
 					</div>
 				</div>
 
-				<!-- Scrolling content layer over the stage; gaps let clicks/drags through -->
 				<div class="pointer-events-none relative z-10 md:-mt-[calc(100vh-3.5rem)]">
+					<!-- 1. Hero: one message -->
 					<section
 						class="relative mx-auto flex max-w-7xl flex-col justify-center px-4 md:h-[calc(100vh-3.5rem)] md:px-6"
 					>
 						<div
-							class="glass-panel pointer-events-auto mt-6 w-full rounded-3xl p-7 text-left md:mt-0 md:max-w-xl md:p-10"
+							class="glass-panel pointer-events-auto mt-6 w-full rounded-3xl p-6 text-left sm:p-7 md:mt-0 md:max-w-xl md:p-10"
 						>
 							<p
 								class="font-heading text-[10px] tracking-[0.12em] text-[var(--landing-muted)] uppercase md:text-xs md:tracking-[0.18em]"
 							>
-								Open-source · Local-first · In your browser
+								Integrated Design Environment · Open-source
 							</p>
 							<h1
-								class="mt-4 text-4xl leading-[1.05] font-extrabold text-[var(--landing-ink)] md:text-5xl"
+								class="mt-4 text-3xl leading-[1.05] font-extrabold text-[var(--landing-ink)] sm:text-4xl md:text-5xl"
 							>
-								Everything you need<br />
-								to <span class="text-[var(--landing-green)]">design</span><br />
+								The <span class="text-[var(--landing-green)]">IDE</span> for<br />
 								<span class="text-[var(--landing-blue)] sm:whitespace-nowrap"
 									>DNA Nanostructures</span
 								>
 							</h1>
-							<p class="mt-4 max-w-md text-lg text-[var(--landing-muted)]">
-								Design, simulate, and export DNA origami entirely in your browser. No installation,
-								no account, your data stays on your machine.
+							<p class="mt-4 max-w-md text-base text-[var(--landing-muted)] sm:text-lg">
+								Design, inspect, script, and export DNA origami, entirely in your browser.
 							</p>
 							<div class="mt-6 flex flex-wrap items-center gap-3">
 								<a
@@ -284,133 +352,213 @@ for vh in part.virtual_helices():
 								>
 									Open Editor
 								</a>
+								<!-- eslint-disable svelte/no-navigation-without-resolve -- exampleHref is built with resolve() -->
 								<a
-									href={resolve('/docs')}
+									href={exampleHref}
 									class="rounded-full border border-[var(--landing-border)] bg-[var(--landing-card)] px-7 py-3 text-base font-semibold text-[var(--landing-ink)] transition-colors hover:border-[var(--landing-muted)]"
 								>
-									Read the Docs
+									Open example design
 								</a>
+								<!-- eslint-enable svelte/no-navigation-without-resolve -->
 							</div>
 						</div>
-						<a
-							href="#features"
-							aria-label="Jump to features"
-							class="scroll-cue pointer-events-auto mx-auto mt-4 w-fit text-[var(--landing-muted)] transition-colors hover:text-[var(--landing-ink)] md:absolute md:inset-x-0 md:bottom-3 md:mt-0"
-						>
-							<ChevronDown size={24} />
-						</a>
 					</section>
 
-					<!-- Feature cards: frosted glass, scrolling over the pinned 3D stage -->
-					<section
-						id="features"
-						bind:this={featuresEl}
-						class="mx-auto max-w-6xl scroll-mt-20 px-6 py-8 md:pt-14 md:pb-16"
-					>
-						<div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-6 lg:gap-5">
-							{#each features as f (f.hi)}
-								{@const Icon = f.icon}
-								<svelte:element
-									this={f.href ? 'a' : 'div'}
-									href={f.href}
-									class="glass-card pointer-events-auto {f.href
-										? 'lift-card group'
-										: ''} {f.span} flex flex-col rounded-2xl p-6"
-								>
-									<div class="flex items-start gap-2.5">
-										{#if Icon}
-											<Icon size={20} class="mt-0.5 shrink-0 text-[var(--landing-muted)]" />
-										{/if}
-										<h2 class="text-base leading-snug font-bold text-[var(--landing-ink)]">
-											{f.pre ?? ''}<span class={accentClass(f.accent)}>{f.hi}</span>{f.post ?? ''}
-											{#if f.href}
+					<!-- 2–5. One frosted sheet rising over the pinned 3D stage. The stage stays
+					     behind it, so the blur always has the model to frost; no cards inside. -->
+					<div class="mx-auto max-w-7xl px-2 pt-6 pb-10 sm:px-4 md:px-6 md:pt-0">
+						<div
+							bind:this={overlayStartEl}
+							class="sheet pointer-events-auto rounded-[2rem] px-5 py-12 sm:px-10 md:px-14 md:py-20"
+						>
+							<!-- 2. Highlights -->
+							<section id="highlights" class="scroll-mt-24">
+								<p class="eyebrow">Highlights</p>
+								<h2 class="section-title">What Foldnano is built around</h2>
+								<div class="mt-10 grid grid-cols-1 gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-4">
+									{#each highlights as f (f.kind)}
+										<!-- eslint-disable svelte/no-navigation-without-resolve -- f.href is built with resolve() -->
+										<a href={f.href} class="group flex flex-col">
+											<div class="tile aspect-[5/3] rounded-2xl p-3">
+												<LandingIllustration kind={f.kind} />
+											</div>
+											<h3
+												class="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-base leading-snug font-bold text-[var(--landing-ink)]"
+											>
+												{f.title}
+												{#if f.experimental}
+													<span
+														class="rounded-[8px] border border-[var(--landing-border)] px-1.5 py-px font-heading text-[10px] font-normal text-[var(--landing-muted)]"
+														>Experimental</span
+													>
+												{/if}
+											</h3>
+											<p class="mt-1.5 text-sm text-[var(--landing-muted)]">{f.body}</p>
+											<span
+												class="mt-auto inline-flex items-center gap-1 pt-3 text-sm font-semibold text-[var(--landing-blue)]"
+											>
+												Learn more
 												<ArrowRight
-													size={15}
-													class="ml-0.5 inline align-[-2px] text-[var(--landing-muted)] transition-transform group-hover:translate-x-0.5"
+													size={14}
+													class="transition-transform group-hover:translate-x-0.5"
 												/>
-											{/if}
-										</h2>
+											</span>
+										</a>
+										<!-- eslint-enable svelte/no-navigation-without-resolve -->
+									{/each}
+								</div>
+							</section>
+
+							<!-- 3. Three themes -->
+							{#each themes as t, i (t.id)}
+								<section
+									id={t.id}
+									class="section-rule grid scroll-mt-24 grid-cols-1 items-center gap-10 lg:grid-cols-5 lg:gap-14"
+								>
+									<div class="lg:col-span-3 {i % 2 === 1 ? 'lg:order-2' : ''}">
+										{#if t.media.kind === 'image'}
+											<img
+												src={t.media.src}
+												alt={t.media.alt}
+												loading="lazy"
+												decoding="async"
+												class="frame w-full rounded-xl"
+											/>
+										{:else if t.media.kind === 'illustration'}
+											<div class="tile aspect-[16/10] w-full rounded-2xl p-4">
+												<LandingIllustration kind={t.media.illustration} />
+											</div>
+										{:else}
+											<pre
+												class="frame overflow-x-auto rounded-xl bg-[#1d1d1f] p-6 font-heading text-xs leading-relaxed text-[#e8e8ed] sm:text-[13px]"><code
+													>{#each codeTokens as tok, j (j)}<span class="tok-{tok.kind}"
+															>{tok.text}</span
+														>{/each}</code
+												></pre>
+											<a
+												href={resolve('/docs/plugin-development/plugin-quickstart')}
+												class="mt-4 block"
+												aria-label="Plugin quickstart: package a Python method as a plugin and share it on the Plugin Hub"
+											>
+												<div class="tile aspect-[3/1] w-full rounded-2xl p-3">
+													<LandingIllustration kind="method" />
+												</div>
+											</a>
+										{/if}
 									</div>
-									<p class="mt-2 text-sm text-[var(--landing-muted)]">{f.body}</p>
-
-									{#if f.chips}
-										<div class="mt-3 flex gap-2">
-											{#each f.chips as chip (chip)}
-												<span
-													class="rounded-[8px] border border-[var(--landing-border)] px-2 py-0.5 font-heading text-xs text-[var(--landing-muted)]"
-													>{chip}</span
-												>
+									<div class="lg:col-span-2">
+										<p class="eyebrow">
+											{t.eyebrow}
+										</p>
+										<h2 class="section-title">{t.title}</h2>
+										<ul class="mt-6 flex flex-col gap-4">
+											{#each t.items as item (item.title)}
+												<li>
+													{#if item.href}
+														<!-- eslint-disable svelte/no-navigation-without-resolve -- item.href is built with resolve() -->
+														<a
+															href={item.href}
+															class="group inline-flex items-center gap-1 font-semibold text-[var(--landing-ink)] hover:text-[var(--landing-blue)]"
+														>
+															{item.title}
+															<ArrowRight
+																size={14}
+																class="text-[var(--landing-muted)] transition-transform group-hover:translate-x-0.5"
+															/>
+														</a>
+														<!-- eslint-enable svelte/no-navigation-without-resolve -->
+													{:else}
+														<span class="font-semibold text-[var(--landing-ink)]">{item.title}</span
+														>
+													{/if}
+													<p class="mt-0.5 text-sm text-[var(--landing-muted)]">{item.body}</p>
+												</li>
 											{/each}
-										</div>
-									{/if}
-
-									{#if f.kind === 'code'}
-										<pre
-											class="mt-4 overflow-x-auto rounded-xl bg-[#1d1d1f] p-4 font-heading text-xs leading-relaxed text-[#e8e8ed]"><code
-												>{codeSample}</code
-											></pre>
-									{/if}
-								</svelte:element>
+										</ul>
+									</div>
+								</section>
 							{/each}
-						</div>
-					</section>
-				</div>
-			</div>
 
-			<!-- Build-on band -->
-			<section class="relative z-10 mt-8 bg-[var(--landing-card)]">
-				<div class="mx-auto max-w-6xl px-6 py-14 text-center">
-					<h2 class="text-2xl font-bold text-[var(--landing-ink)]">Build on Foldnano</h2>
-					<p class="mx-auto mt-3 max-w-xl text-[var(--landing-muted)]">
-						An open platform: write Python plugins that run in the browser and share them with the
-						community.
-					</p>
-					<div class="mt-6 flex flex-wrap items-center justify-center gap-x-8 gap-y-3">
-						<a
-							href={PLUGIN_DOCS}
-							class="inline-flex items-center gap-1 font-semibold text-[var(--landing-blue)] hover:underline"
-						>
-							Plugin development guide <ArrowRight size={16} />
-						</a>
-						<span
-							class="inline-flex cursor-default items-center gap-2 text-[var(--landing-muted)]"
-							aria-disabled="true"
-						>
-							Plugin community
-							<span
-								class="rounded-[8px] border border-[var(--landing-border)] px-2 py-0.5 font-heading text-xs"
-								>SOON</span
-							>
-						</span>
+							<!-- 4. Closing call to action -->
+							<section class="section-rule text-center">
+								<h2 class="text-3xl font-extrabold text-[var(--landing-ink)] sm:text-4xl">
+									Start designing
+								</h2>
+								<p class="mx-auto mt-3 max-w-lg text-[var(--landing-muted)]">
+									Free and open source (MIT). No installation, no account, and your designs stay on
+									your machine unless you export them or save to GitHub.
+								</p>
+								<div class="mt-7 flex flex-wrap items-center justify-center gap-3">
+									<a
+										href={resolve('/editor')}
+										class="lift rounded-full bg-[var(--landing-blue)] px-7 py-3 text-base font-semibold text-white shadow-sm"
+									>
+										Open Editor
+									</a>
+									<!-- eslint-disable svelte/no-navigation-without-resolve -- exampleHref is built with resolve() -->
+									<a
+										href={exampleHref}
+										class="rounded-full border border-[var(--landing-border)] bg-[var(--landing-card)] px-7 py-3 text-base font-semibold text-[var(--landing-ink)] transition-colors hover:border-[var(--landing-muted)]"
+									>
+										Open example design
+									</a>
+									<!-- eslint-enable svelte/no-navigation-without-resolve -->
+								</div>
+								<p class="mt-8 text-sm text-[var(--landing-muted)]">
+									Using Foldnano in published work?
+									<!-- eslint-disable svelte/no-navigation-without-resolve -- external link -->
+									<a
+										href={CITATION_URL}
+										target="_blank"
+										rel="noopener"
+										class="font-medium text-[var(--landing-ink)] underline-offset-2 hover:underline"
+										>Cite it</a
+									>
+									<!-- eslint-enable svelte/no-navigation-without-resolve -->
+									and
+									<a
+										href={resolve('/support')}
+										class="font-medium text-[var(--landing-ink)] underline-offset-2 hover:underline"
+										>add your lab to the map</a
+									>.
+								</p>
+							</section>
+						</div>
 					</div>
 				</div>
-			</section>
+			</div>
 		</main>
 
-		<!-- Footer -->
 		<footer class="border-t border-[var(--landing-border)]">
 			<div
-				class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-6 py-10 text-sm text-[var(--landing-muted)] sm:flex-row"
+				class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-10 text-center text-sm text-[var(--landing-muted)] sm:flex-row sm:px-6"
 			>
-				<span class="flex items-center gap-2">
-					<img src={fn} alt="" class="size-4 opacity-70" />
-					Foldnano, open-source DNA nanostructure design
-				</span>
+				<div class="flex flex-col items-center gap-1 sm:items-start">
+					<span class="flex items-center gap-2">
+						<img src={fn} alt="" class="size-4 opacity-70" />
+						Foldnano, open-source DNA nanostructure design
+					</span>
+					<span class="text-xs">
+						Maintained by Xin Shi, Department of Chemistry, KU Leuven ·
+						<a
+							href="{GITHUB_URL}/blob/main/LICENSE"
+							target="_blank"
+							rel="noopener"
+							class="underline-offset-2 hover:text-[var(--landing-ink)] hover:underline"
+							>MIT License</a
+						>
+					</span>
+				</div>
 				<nav class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
 					<a href={resolve('/editor')} class="hover:text-[var(--landing-ink)]">Editor</a>
 					<a href={resolve('/docs')} class="hover:text-[var(--landing-ink)]">Docs</a>
+					<a href={resolve('/support')} class="hover:text-[var(--landing-ink)]">Support</a>
 					<a href={resolve('/privacy')} class="hover:text-[var(--landing-ink)]">Privacy</a>
 					<a
 						href={GITHUB_URL}
 						target="_blank"
 						rel="noopener"
 						class="hover:text-[var(--landing-ink)]">GitHub</a
-					>
-					<a
-						href={GITHUB_URL}
-						target="_blank"
-						rel="noopener"
-						class="hover:text-[var(--landing-ink)]">Source &amp; issues</a
 					>
 				</nav>
 			</div>
@@ -419,10 +567,29 @@ for vh in part.virtual_helices():
 </AlphaAccessGate>
 
 <style>
-	/* Landing-scoped tokens. Fixed (not theme tokens) so the page has its own
-	   brand palette independent of the editor's --primary etc., but it does
-	   follow the app's `.dark` class (ModeWatcher, root layout) via the override
-	   block below, rather than being light-only. */
+	.tok-kw {
+		color: #c792ea;
+	}
+	.tok-fn {
+		color: #82b1ff;
+	}
+	.tok-attr {
+		color: #7fdc9a;
+	}
+	.tok-str,
+	.tok-num {
+		color: #f7c97e;
+	}
+	.tok-com {
+		color: #8b8b93;
+		font-style: italic;
+	}
+	.tok-punct {
+		color: #a1a1aa;
+	}
+
+	/* Landing-scoped tokens, fixed so the page keeps its own brand palette apart from the editor's
+	   theme tokens; the .dark block below follows the app's ModeWatcher class. */
 	.landing {
 		--landing-bg: #f5f5f7;
 		--landing-card: #ffffff;
@@ -445,8 +612,6 @@ for vh in part.virtual_helices():
 		--landing-border: rgb(255 255 255 / 0.12);
 	}
 
-	/* Frosted panel floating over the hero 3D render (landing-scoped; the app's
-	   glass-paper utility is reserved for menus and uses theme tokens). */
 	.glass-panel {
 		background: rgb(255 255 255 / 0.55);
 		border: 1px solid rgb(255 255 255 / 0.7);
@@ -465,24 +630,94 @@ for vh in part.virtual_helices():
 			0 8px 32px rgb(0 0 0 / 0.4);
 	}
 
-	/* Feature cards: same glass language, but a stronger tint so small body text
-	   stays readable where cards overlap dense strand geometry. */
-	.glass-card {
-		background: rgb(255 255 255 / 0.72);
-		border: 1px solid rgb(255 255 255 / 0.75);
+	/* One continuous frosted sheet over the pinned 3D stage (instead of separate cards): the
+	   model stays behind it, so the blur has something to frost. A faint dot grid nods to a
+	   CAD canvas. */
+	.sheet {
+		background-color: rgb(255 255 255 / 0.6);
+		background-image: radial-gradient(circle at 1px 1px, rgb(29 29 31 / 0.07) 1px, transparent 0);
+		background-size: 24px 24px;
 		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 0.6),
-			0 8px 24px rgb(0 0 0 / 0.06);
-		-webkit-backdrop-filter: blur(14px) saturate(1.3);
-		backdrop-filter: blur(14px) saturate(1.3);
+			inset 0 1px 0 rgb(255 255 255 / 0.85),
+			0 0 0 1px rgb(0 0 0 / 0.04),
+			0 40px 100px -30px rgb(0 0 0 / 0.18);
+		-webkit-backdrop-filter: blur(32px) saturate(1.6);
+		backdrop-filter: blur(32px) saturate(1.6);
 	}
 
-	:global(.dark) .glass-card {
-		background: rgb(30 32 36 / 0.72);
-		border: 1px solid rgb(255 255 255 / 0.14);
+	:global(.dark) .sheet {
+		background-color: rgb(26 28 32 / 0.62);
+		background-image: radial-gradient(
+			circle at 1px 1px,
+			rgb(255 255 255 / 0.06) 1px,
+			transparent 0
+		);
 		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 0.06),
-			0 8px 24px rgb(0 0 0 / 0.35);
+			inset 0 1px 0 rgb(255 255 255 / 0.07),
+			0 0 0 1px rgb(255 255 255 / 0.08),
+			0 40px 100px -30px rgb(0 0 0 / 0.6);
+	}
+
+	.section-rule {
+		margin-top: 4rem;
+		padding-top: 4rem;
+		border-top: 1px solid var(--landing-border);
+	}
+
+	@media (min-width: 768px) {
+		.section-rule {
+			margin-top: 5rem;
+			padding-top: 5rem;
+		}
+	}
+
+	.eyebrow {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		font-family: var(--font-heading);
+		font-size: 11px;
+		letter-spacing: 0.14em;
+		text-transform: uppercase;
+		color: var(--landing-muted);
+	}
+
+	/* Small accent dot before each section label. */
+	.eyebrow::before {
+		content: '';
+		width: 6px;
+		height: 6px;
+		border-radius: 999px;
+		background: var(--landing-blue);
+	}
+
+	.section-title {
+		margin-top: 0.6rem;
+		font-size: 1.75rem;
+		line-height: 1.15;
+		font-weight: 800;
+		color: var(--landing-ink);
+	}
+
+	/* Illustration well: a tinted inset, not a white box. */
+	.tile {
+		background: color-mix(in srgb, var(--landing-blue) 7%, transparent);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--landing-blue) 12%, transparent);
+		transition:
+			transform 0.2s ease,
+			box-shadow 0.2s ease;
+	}
+
+	a:hover .tile {
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--landing-blue) 40%, transparent);
+	}
+
+	/* Screenshot / code frame: lifted off the sheet by a soft shadow. */
+	.frame {
+		border: 1px solid var(--landing-border);
+		box-shadow:
+			0 1px 2px rgb(0 0 0 / 0.06),
+			0 24px 60px -24px rgb(0 0 0 / 0.28);
 	}
 
 	@media (prefers-reduced-motion: no-preference) {
@@ -495,33 +730,8 @@ for vh in part.virtual_helices():
 			transform: translateY(-1px);
 			box-shadow: 0 6px 20px color-mix(in srgb, var(--landing-blue) 25%, transparent);
 		}
-		.lift-card {
-			transition:
-				transform 0.15s ease,
-				box-shadow 0.15s ease;
-		}
-		.lift-card:hover {
+		a:hover .tile {
 			transform: translateY(-2px);
-			box-shadow:
-				0 2px 4px rgb(0 0 0 / 0.05),
-				0 14px 34px rgb(0 0 0 / 0.09);
 		}
-		.scroll-cue {
-			animation: bob 2s ease-in-out infinite;
-		}
-	}
-
-	@keyframes bob {
-		0%,
-		100% {
-			transform: translateY(0);
-		}
-		50% {
-			transform: translateY(4px);
-		}
-	}
-
-	.scroll-cue {
-		display: inline-flex;
 	}
 </style>

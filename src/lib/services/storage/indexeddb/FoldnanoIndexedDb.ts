@@ -1,3 +1,4 @@
+import { v4 as uuidv4 } from 'uuid';
 import Dexie, { type Table } from 'dexie';
 import type { BackupReason, DocumentMetadata, LocalBackup, SaveDocumentOptions } from '../types';
 import type {
@@ -5,6 +6,7 @@ import type {
 	IndexedDbDocumentContextRecord,
 	IndexedDbDocumentRecord,
 	IndexedDbDocumentSnapshotRecord,
+	IndexedDbFileHandleRecord,
 	IndexedDbGitHubFileRecord,
 	IndexedDbGitHubRepoContextRecord,
 	IndexedDbLocalBackupRecord,
@@ -13,11 +15,14 @@ import type {
 	IndexedDbMigrationRecord,
 	IndexedDbPluginRecord,
 	IndexedDbPluginFilesRecord,
+	IndexedDbSettingRecord,
 } from '../indexedDbTypes';
 import {
+	ERROR_LOG_MAX_AGE_MS,
 	FOLDNANO_INDEXED_DB_NAME,
 	FOLDNANO_INDEXED_DB_VERSION,
 	LOCAL_BACKUP_INTERVAL_MS,
+	MAX_ERROR_LOG_ENTRIES,
 	MAX_LOCAL_BACKUPS_PER_DOC,
 } from '../indexedDbTypes';
 
@@ -29,8 +34,10 @@ export interface IndexedDbPersistenceBackend {
 	): Promise<DocumentMetadata>;
 	loadDocument(docId: string): Promise<object | null>;
 	getLocalBackups(docId: string): Promise<LocalBackup[]>;
+	countLocalBackups(docId: string): Promise<number>;
 	getLastModified(docId: string): Promise<number | null>;
 	deleteDocument(docId: string): Promise<void>;
+	rekeyDocument(oldId: string, newId: string): Promise<boolean>;
 	saveContext(docId: string, context: object): Promise<void>;
 	loadContext(docId: string): Promise<object | null>;
 	getDocumentList(): Promise<DocumentMetadata[]>;
@@ -45,6 +52,7 @@ export interface IndexedDbPersistenceBackend {
 	loadPluginFiles(id: string): Promise<IndexedDbPluginFilesRecord | null>;
 	deletePluginFiles(id: string): Promise<void>;
 	addErrorLog(record: ErrorLogRecord): Promise<void>;
+	bumpErrorLog(id: string, by: number, lastSeenAt: number): Promise<boolean>;
 	getRecentErrorLogs(limit?: number): Promise<ErrorLogRecord[]>;
 	clearErrorLogs(): Promise<void>;
 }
@@ -55,6 +63,10 @@ export interface IndexedDbPersistenceBackend {
 // plain object.
 function normalizeIndexedDbValue<T>(value: T): T {
 	return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function withDocumentId(snapshot: object, id: string): object {
+	return { ...snapshot, id };
 }
 
 /** Shape of the `githubBackups` table (versions 1-6), read once by the version 6 upgrade. */
@@ -90,6 +102,8 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 	pluginFiles!: Table<IndexedDbPluginFilesRecord, string>;
 	errorLogs!: Table<ErrorLogRecord, string>;
 	localBackups!: Table<IndexedDbLocalBackupRecord, string>;
+	fileHandles!: Table<IndexedDbFileHandleRecord, string>;
+	settings!: Table<IndexedDbSettingRecord, string>;
 
 	constructor(name = FOLDNANO_INDEXED_DB_NAME) {
 		super(name);
@@ -154,8 +168,13 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 				await local.bulkDelete(stale);
 			});
 
-		this.version(FOLDNANO_INDEXED_DB_VERSION).stores({
+		this.version(7).stores({
 			githubBackups: null,
+		});
+
+		this.version(FOLDNANO_INDEXED_DB_VERSION).stores({
+			fileHandles: 'id, purpose',
+			settings: 'key',
 		});
 	}
 
@@ -223,7 +242,7 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 		const previous = await this.documentSnapshots.get(docId);
 		if (!previous) return;
 		await this.localBackups.put({
-			id: crypto.randomUUID(),
+			id: uuidv4(),
 			docId,
 			// Strictly increasing, so two backups within one millisecond keep their order.
 			createdAt: newest ? Math.max(now, newest.createdAt + 1) : now,
@@ -241,6 +260,10 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 		const backups = await this.#backupsOf(docId).toArray();
 		// Rows written by the unreleased version 5 schema may lack a reason.
 		return backups.reverse().map((b) => ({ ...b, reason: b.reason ?? 'periodic' }));
+	}
+
+	async countLocalBackups(docId: string): Promise<number> {
+		return this.#backupsOf(docId).count();
 	}
 
 	async loadDocument(docId: string): Promise<object | null> {
@@ -261,6 +284,42 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 				await this.documentSnapshots.delete(docId);
 				await this.documentContexts.delete(docId);
 				await this.#backupsOf(docId).delete();
+			}
+		);
+	}
+
+	/**
+	 * Moves a design to a new id: its record, view context and backups, with the id inside every
+	 * stored snapshot rewritten so a restore or reload comes back under the new id. False when
+	 * there is nothing under `oldId` or `newId` is taken.
+	 */
+	async rekeyDocument(oldId: string, newId: string): Promise<boolean> {
+		return this.transaction(
+			'rw',
+			[this.documents, this.documentSnapshots, this.documentContexts, this.localBackups],
+			async () => {
+				const record = await this.documents.get(oldId);
+				const stored = await this.documentSnapshots.get(oldId);
+				if (!record || !stored) return false;
+				if (await this.documents.get(newId)) return false;
+				await this.documents.put({ ...record, id: newId });
+				await this.documents.delete(oldId);
+				await this.documentSnapshots.put({
+					...stored,
+					docId: newId,
+					snapshot: withDocumentId(stored.snapshot, newId),
+				});
+				await this.documentSnapshots.delete(oldId);
+				const context = await this.documentContexts.get(oldId);
+				if (context) {
+					await this.documentContexts.put({ ...context, docId: newId });
+					await this.documentContexts.delete(oldId);
+				}
+				await this.#backupsOf(oldId).modify((backup) => {
+					backup.docId = newId;
+					backup.snapshot = withDocumentId(backup.snapshot, newId);
+				});
+				return true;
 			}
 		);
 	}
@@ -306,9 +365,18 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 	async saveInstalledPlugin(
 		manifest: IndexedDbPluginRecord,
 		files: IndexedDbPluginFilesRecord | null,
-		isNew: boolean
+		isNew: boolean,
+		/** Refuse unless the stored manifest still has this version (another tab saved first). */
+		expectedVersion?: string
 	): Promise<void> {
 		await this.transaction('rw', this.plugins, this.pluginFiles, async () => {
+			if (expectedVersion !== undefined) {
+				const stored = await this.plugins.get(manifest.id);
+				const storedVersion = (stored?.manifest as { version?: string } | undefined)?.version;
+				if (storedVersion !== expectedVersion) {
+					throw new PluginVersionConflictError(manifest.id, expectedVersion, storedVersion);
+				}
+			}
 			if (isNew) await this.plugins.add(manifest);
 			else await this.plugins.put(manifest);
 			if (files) await this.pluginFiles.put(files);
@@ -333,6 +401,17 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 		}
 	}
 
+	/** Writes fields onto an existing plugin record; `undefined` values clear them. */
+	async updatePluginRecord(
+		pluginId: string,
+		patch: Partial<
+			Pick<IndexedDbPluginRecord, 'authoring' | 'draftCode' | 'manifest' | 'iconSvg' | 'linked'>
+		>
+	): Promise<void> {
+		const updated = await this.plugins.update(pluginId, patch);
+		if (updated === 0) throw new Error(`Plugin "${pluginId}" is not stored in this browser.`);
+	}
+
 	async savePluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
 		const existing = await this.plugins.get(pluginId);
 		if (existing) {
@@ -354,21 +433,62 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 		await this.pluginFiles.delete(id);
 	}
 
+	async saveFileHandle(record: IndexedDbFileHandleRecord): Promise<void> {
+		await this.fileHandles.put(record);
+	}
+
+	async loadFileHandle(id: string): Promise<IndexedDbFileHandleRecord | null> {
+		return (await this.fileHandles.get(id)) ?? null;
+	}
+
+	async deleteFileHandle(id: string): Promise<void> {
+		await this.fileHandles.delete(id);
+	}
+
+	async getSetting<T>(key: string): Promise<T | undefined> {
+		return (await this.settings.get(key))?.value as T | undefined;
+	}
+
+	async setSetting(key: string, value: unknown): Promise<void> {
+		await this.settings.put({ key, value });
+	}
+
 	async addErrorLog(record: ErrorLogRecord): Promise<void> {
-		const cap = 50;
 		await this.errorLogs.put(record);
+		await this._pruneErrorLogs();
+	}
+
+	/** Adds repeats to an existing entry; false when it is gone (cleared or pruned). */
+	async bumpErrorLog(id: string, by: number, lastSeenAt: number): Promise<boolean> {
+		const updated = await this.errorLogs
+			.where('id')
+			.equals(id)
+			.modify((record) => {
+				record.count = (record.count ?? 1) + by;
+				record.lastSeenAt = lastSeenAt;
+			});
+		return updated > 0;
+	}
+
+	async getRecentErrorLogs(limit = MAX_ERROR_LOG_ENTRIES): Promise<ErrorLogRecord[]> {
+		// Pruned on read too, so stale entries age out even when no new error arrives.
+		await this._pruneErrorLogs();
+		return this.errorLogs.orderBy('timestamp').reverse().limit(limit).toArray();
+	}
+
+	private async _pruneErrorLogs(): Promise<void> {
+		await this.errorLogs
+			.where('timestamp')
+			.below(Date.now() - ERROR_LOG_MAX_AGE_MS)
+			.delete();
 		const count = await this.errorLogs.count();
-		if (count > cap) {
+		if (count > MAX_ERROR_LOG_ENTRIES) {
 			const oldestIds = await this.errorLogs
 				.orderBy('timestamp')
-				.limit(count - cap)
+				.limit(count - MAX_ERROR_LOG_ENTRIES)
 				.primaryKeys();
 			await this.errorLogs.bulkDelete(oldestIds);
 		}
-	}
-
-	async getRecentErrorLogs(limit = 50): Promise<ErrorLogRecord[]> {
-		return this.errorLogs.orderBy('timestamp').reverse().limit(limit).toArray();
 	}
 
 	async clearErrorLogs(): Promise<void> {
@@ -377,3 +497,19 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 }
 
 export const foldnanoIndexedDb = new FoldnanoIndexedDb();
+
+/** A plugin's stored version moved on since this tab loaded it, so saving would overwrite it. */
+export class PluginVersionConflictError extends Error {
+	constructor(
+		readonly pluginId: string,
+		readonly expectedVersion: string,
+		readonly storedVersion: string | undefined
+	) {
+		super(
+			storedVersion
+				? `Version ${storedVersion} of this plugin was saved in another tab. Reload this page to see it; your edits are kept as unsaved changes.`
+				: `Plugin "${pluginId}" is no longer stored in this browser.`
+		);
+		this.name = 'PluginVersionConflictError';
+	}
+}

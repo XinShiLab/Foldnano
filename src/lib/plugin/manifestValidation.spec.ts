@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
 	MANIFEST_SCHEMA_VERSION,
 	SUPPORTED_REQUIREMENTS_ALLOWLIST,
+	citationLink,
 	classifyManifest,
+	looksLikePluginManifest,
 	validateManifest,
+	withCurrentFormat,
 } from './manifestValidation';
 
 function manifest(overrides: Record<string, unknown>) {
@@ -21,7 +24,7 @@ function manifest(overrides: Record<string, unknown>) {
 /** Runtime-code (Script-Lab-like) manifest: placeholder inline entrypoint. */
 function runtimeCodeManifest(overrides: Record<string, unknown> = {}) {
 	return manifest({
-		format: 'foldnano_mini',
+		format: 'foldnano_edit',
 		applyStrategy: 'replayMutationLog',
 		entrypoint: 'def run(ctx): raise RuntimeError("placeholder")',
 		entrypointUrl: undefined,
@@ -78,9 +81,9 @@ describe('validateManifest', () => {
 		});
 
 		it('refuses a manifest newer than this app, before looking at its fields', () => {
-			expect(() => validateManifest({ ...base(), schemaVersion: 2, permissions: {} })).toThrow(
-				/needs a newer version of Foldnano/
-			);
+			expect(() =>
+				validateManifest({ ...base(), schemaVersion: MANIFEST_SCHEMA_VERSION + 1, permissions: {} })
+			).toThrow(/needs a newer version of Foldnano/);
 		});
 
 		it.each(['1', 0, 1.5])('rejects schemaVersion %j', (schemaVersion) => {
@@ -88,7 +91,124 @@ describe('validateManifest', () => {
 		});
 
 		it('matches the published version constant', () => {
-			expect(MANIFEST_SCHEMA_VERSION).toBe(1);
+			expect(MANIFEST_SCHEMA_VERSION).toBe(2);
+		});
+
+		it('accepts "icon" at v2 and refuses it at v1', () => {
+			expect(validateManifest({ ...base(), schemaVersion: 2, icon: 'icon.svg' }).icon).toBe(
+				'icon.svg'
+			);
+			expect(() => validateManifest({ ...base(), icon: 'icon.svg' })).toThrow(
+				/"icon" needs "schemaVersion": 2/
+			);
+		});
+
+		it('accepts "citations" at v2 and refuses it at v1', () => {
+			const citations = [{ text: 'A paper', doi: '10.1073/pnas.2406769121' }];
+			expect(validateManifest({ ...base(), schemaVersion: 2, citations }).citations).toEqual(
+				citations
+			);
+			expect(() => validateManifest({ ...base(), citations })).toThrow(
+				/"citations" needs "schemaVersion": 2/
+			);
+		});
+
+		it.each([
+			['not an array', 'A paper', /must be an array/],
+			['too many entries', Array(11).fill({ text: 'A paper' }), /at most 10/],
+			['a string entry', ['A paper'], /must be an object/],
+			['missing text', [{ doi: '10.1000/x' }], /non-empty string "text"/],
+			['blank text', [{ text: '  ' }], /non-empty string "text"/],
+			['overlong text', [{ text: 'x'.repeat(501) }], /at most 500/],
+			['an unknown field', [{ text: 'A paper', year: 2024 }], /Unknown field "year"/],
+			['both doi and url', [{ text: 'A', doi: '10.1000/x', url: 'https://a.org' }], /not both/],
+			['a doi link', [{ text: 'A', doi: 'https://doi.org/10.1000/x' }], /bare DOI/],
+			['a non-https url', [{ text: 'A', url: 'javascript:alert(1)' }], /must start with https/],
+		])('rejects citations with %s', (_label, citations, message) => {
+			expect(() => validateManifest({ ...base(), schemaVersion: 2, citations })).toThrow(message);
+		});
+		it('accepts "tags" at v2 and refuses it at v1', () => {
+			const tags = ['auto-staple', 'Demo', 'caDNAno'];
+			expect(validateManifest({ ...base(), schemaVersion: 2, tags }).tags).toEqual(tags);
+			expect(() => validateManifest({ ...base(), tags })).toThrow(
+				/"tags" needs "schemaVersion": 2/
+			);
+		});
+
+		it.each([
+			['not an array', 'export', /must be an array/],
+			['too many entries', Array.from({ length: 11 }, (_, i) => `t${i}`), /at most 10/],
+			['a number', [1], /letters and digits/],
+			['an empty tag', [''], /letters and digits/],
+			['spaces', ['auto staple'], /letters and digits/],
+			['an underscore', ['auto_staple'], /letters and digits/],
+			['a trailing hyphen', ['export-'], /letters and digits/],
+			['an overlong tag', ['x'.repeat(33)], /letters and digits/],
+			['a repeated tag', ['export', 'export'], /must not repeat/],
+			['a tag repeated in another case', ['Demo', 'demo'], /must not repeat/],
+		])('rejects tags with %s', (_label, tags, message) => {
+			expect(() => validateManifest({ ...base(), schemaVersion: 2, tags })).toThrow(message);
+		});
+
+		it('accepts the credit fields at v2 and refuses them at v1', () => {
+			const credits = {
+				authors: [{ name: 'Douglas Lab', url: 'https://bionano.ucsf.edu/' }],
+				maintainers: [{ name: 'Xin Shi' }],
+				license: 'MIT AND BSD-3-Clause',
+				repository: 'https://github.com/xinshi-kul/pyOrigamiBreak-foldnano',
+				upstream: 'https://github.com/douglaslab/pyOrigamiBreak',
+			};
+			expect(validateManifest({ ...base(), schemaVersion: 2, ...credits })).toMatchObject(credits);
+			for (const [field, value] of Object.entries(credits)) {
+				expect(() => validateManifest({ ...base(), [field]: value })).toThrow(
+					`"${field}" needs "schemaVersion": 2`
+				);
+			}
+		});
+
+		it.each([
+			['authors not an array', { authors: 'Douglas Lab' }, /must be an array/],
+			['too many people', { authors: Array(11).fill({ name: 'A' }) }, /at most 10/],
+			['a string person', { maintainers: ['Xin Shi'] }, /must be an object/],
+			['a blank name', { authors: [{ name: ' ' }] }, /non-empty string "name"/],
+			['an overlong name', { authors: [{ name: 'x'.repeat(101) }] }, /at most 100/],
+			[
+				'an unknown person field',
+				{ authors: [{ name: 'A', email: 'a@b.c' }] },
+				/Unknown field "email"/,
+			],
+			['a non-https person url', { authors: [{ name: 'A', url: 'http://a.org' }] }, /https:\/\//],
+			['a license with a stray character', { license: 'MIT; GPL' }, /SPDX/],
+			['an empty license', { license: '' }, /SPDX/],
+			[
+				'a non-https repository',
+				{ repository: 'git@github.com:a/b.git' },
+				/"repository" must start/,
+			],
+			['a javascript upstream', { upstream: 'javascript:alert(1)' }, /"upstream" must start/],
+		])('rejects credits with %s', (_label, credits, message) => {
+			expect(() => validateManifest({ ...base(), schemaVersion: 2, ...credits })).toThrow(message);
+		});
+	});
+
+	describe('citationLink', () => {
+		it('always links a DOI through doi.org', () => {
+			expect(citationLink({ text: 'A', doi: '10.1073/pnas.2406769121' })).toEqual({
+				href: 'https://doi.org/10.1073/pnas.2406769121',
+				label: 'doi.org/10.1073/pnas.2406769121',
+			});
+			expect(citationLink({ text: 'A', doi: '10.1000/a#b?c' })?.href).toBe(
+				'https://doi.org/10.1000/a%23b%3Fc'
+			);
+		});
+
+		it('links only https URLs', () => {
+			expect(citationLink({ text: 'A', url: 'https://example.org/p' })).toEqual({
+				href: 'https://example.org/p',
+				label: 'example.org/p',
+			});
+			expect(citationLink({ text: 'A', url: 'javascript:alert(1)' })).toBeNull();
+			expect(citationLink({ text: 'A' })).toBeNull();
 		});
 	});
 
@@ -734,5 +854,26 @@ describe('validateManifest', () => {
 				)
 			).toThrow(/default "c" is not in options/);
 		});
+	});
+});
+
+describe('the old format name', () => {
+	const old = {
+		schemaVersion: 2,
+		id: 'old-plugin',
+		name: 'Old Plugin',
+		version: '1.0.0',
+		format: 'foldnano_mini',
+		applyStrategy: 'replayMutationLog',
+	};
+
+	it('reads foldnano_mini as foldnano_edit', () => {
+		expect(validateManifest(old, { allowNoEntrypoint: true }).format).toBe('foldnano_edit');
+		expect(looksLikePluginManifest(old)).toBe(true);
+	});
+
+	it('leaves other formats alone', () => {
+		const current = { format: 'foldnano_json' };
+		expect(withCurrentFormat(current)).toBe(current);
 	});
 });

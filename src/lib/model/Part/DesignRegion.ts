@@ -3,13 +3,28 @@ import VirtualHelix from '../VirtualHelix';
 import {
 	getHelixXY,
 	normalizeVec,
-	radial0ForAxis,
+	referenceRadial0,
 	type VirtualHelixFrame,
 } from '../geometry3d/dnaGeometry';
 import type { CrossoverSite, Part } from './Part.svelte';
 import { toCoord } from './latticeOffsets';
 
-export type RegionKind = 'HONEYCOMB' | 'SQUARE' | 'FREEFORM';
+export type RegionKind = 'HONEYCOMB' | 'SQUARE' | 'FREEFORM' | 'WIREFRAME';
+
+export interface ReferenceMesh {
+	vertices: [number, number, number][];
+	/** Vertex indices of each polygon. */
+	faces: number[][];
+	/** Vertex index pairs; a router's edge set is these plus the face boundaries. */
+	edges: [number, number][];
+}
+
+/** A wireframe's input shape, in region-local coordinates. Reference only: helices are the source
+ * of truth and nothing syncs between them. Replaced whole, never mutated, so copies may share it. */
+export interface ReferenceGeometry {
+	unit: 'nm';
+	mesh?: ReferenceMesh;
+}
 
 export type DesignRegionJSON = {
 	id: string;
@@ -24,6 +39,7 @@ export type DesignRegionJSON = {
 	minBase: number;
 	maxBase: number;
 	defaultMaxBase?: number; // legacy key — read-only fallback for old files
+	referenceGeometry?: ReferenceGeometry;
 };
 
 const HONEYCOMB_DEFAULTS = { step: 21, turnsPerStep: 2, subStepSize: 7, twistOffset: 340 };
@@ -42,6 +58,7 @@ export function defaultsForKind(kind: RegionKind) {
 		case 'HONEYCOMB':
 			return HONEYCOMB_DEFAULTS;
 		case 'FREEFORM':
+		case 'WIREFRAME':
 		default:
 			return FREEFORM_DEFAULTS;
 	}
@@ -166,6 +183,28 @@ export class DesignRegion {
 	get supportsLatticeAutoStaple(): boolean {
 		return false;
 	}
+	get supportsFreeformPlacement(): boolean {
+		return false;
+	}
+	get supportsPlaneAxisEditing(): boolean {
+		return false;
+	}
+	/**
+	 * Whether helices can be added, moved, rotated or rolled, and ends dragged, in the plane view.
+	 * When false the plane view only draws and selects; edits go through the selection panel.
+	 */
+	get supportsPlaneViewEditing(): boolean {
+		return true;
+	}
+
+	/** Whether the region can carry a reference mesh (`referenceGeometry`). */
+	get supportsReferenceGeometry(): boolean {
+		return false;
+	}
+
+	get referenceMesh(): ReferenceMesh | undefined {
+		return undefined;
+	}
 
 	adjacentVhs(_vh: VirtualHelix): VirtualHelix[] {
 		return [];
@@ -189,6 +228,13 @@ export class DesignRegion {
 		this.maxBase += deltaLength;
 	}
 
+	/** Shortens the region and its helices to `maxBase`. The caller makes sure no strand lies
+	 * at or past it. */
+	truncateVhsTo(maxBase: number): void {
+		for (const vh of this.getRegionVirtualHelices()) vh.length = Math.min(vh.length, maxBase);
+		this.maxBase = Math.min(this.maxBase, maxBase);
+	}
+
 	toJSON(): DesignRegionJSON {
 		return {
 			id: this.id,
@@ -209,6 +255,8 @@ export class DesignRegion {
 		switch (json.kind) {
 			case 'FREEFORM':
 				return FreeformRegion.fromJSON(json);
+			case 'WIREFRAME':
+				return WireframeRegion.fromJSON(json);
 			case 'SQUARE':
 				return SquareRegion.fromJSON(json);
 			case 'HONEYCOMB':
@@ -375,6 +423,11 @@ export abstract class LatticedDesignRegion extends DesignRegion {
 
 	override increaseVhsLengthBy(deltaLength: number): void {
 		super.increaseVhsLengthBy(deltaLength);
+		this._xoverCache.clear();
+	}
+
+	override truncateVhsTo(maxBase: number): void {
+		super.truncateVhsTo(maxBase);
 		this._xoverCache.clear();
 	}
 
@@ -641,6 +694,13 @@ export class FreeformRegion extends DesignRegion {
 		);
 	}
 
+	override get supportsFreeformPlacement(): boolean {
+		return true;
+	}
+	override get supportsPlaneAxisEditing(): boolean {
+		return true;
+	}
+
 	override getLocalVirtualHelixFrame(vh: VirtualHelix): VirtualHelixFrame {
 		if (!vh.localFrame) {
 			console.warn(`Freeform region: VH ${vh.index} has no localFrame; falling back to origin/+Z.`);
@@ -661,7 +721,7 @@ export class FreeformRegion extends DesignRegion {
 		vh.localFrame = {
 			origin: { x: start[0], y: start[1], z: start[2] },
 			axis,
-			radial0: radial0ForAxis(axis),
+			radial0: referenceRadial0(axis),
 		};
 		if (!this.vhOrder.includes(vh.id)) this.vhOrder.push(vh.id);
 		part.syncListRows();
@@ -695,6 +755,79 @@ export class FreeformRegion extends DesignRegion {
 			json.twistOffset,
 			json.maxBase ?? json.defaultMaxBase,
 			json.minBase
+		);
+	}
+}
+
+export class WireframeRegion extends FreeformRegion {
+	referenceGeometry?: ReferenceGeometry;
+
+	constructor(
+		name: string,
+		planeId: string,
+		id?: string,
+		vhOrder: string[] = [],
+		step?: number,
+		turnsPerStep?: number,
+		subStepSize?: number,
+		twistOffset?: number,
+		defaultMaxBase?: number,
+		minBase?: number,
+		referenceGeometry?: ReferenceGeometry
+	) {
+		super(
+			name,
+			planeId,
+			id,
+			vhOrder,
+			step,
+			turnsPerStep,
+			subStepSize,
+			twistOffset,
+			defaultMaxBase,
+			minBase
+		);
+		this.kind = 'WIREFRAME';
+		this.referenceGeometry = referenceGeometry;
+	}
+
+	// Plane-view axis edits set the axis z to 0, which would flatten a helix pointing out of the plane.
+	override get supportsPlaneAxisEditing(): boolean {
+		return false;
+	}
+
+	// Large wireframes can't be edited usefully by hand here; the plane view draws them batched.
+	override get supportsPlaneViewEditing(): boolean {
+		return false;
+	}
+
+	override get supportsReferenceGeometry(): boolean {
+		return true;
+	}
+
+	override get referenceMesh(): ReferenceMesh | undefined {
+		return this.referenceGeometry?.mesh;
+	}
+
+	override toJSON(): DesignRegionJSON {
+		const json = super.toJSON();
+		if (this.referenceGeometry) json.referenceGeometry = this.referenceGeometry;
+		return json;
+	}
+
+	static override fromJSON(json: DesignRegionJSON): WireframeRegion {
+		return new WireframeRegion(
+			json.name,
+			json.planeId,
+			json.id,
+			json.vhOrder,
+			json.step,
+			json.turnsPerStep,
+			json.subStepSize,
+			json.twistOffset,
+			json.maxBase ?? json.defaultMaxBase,
+			json.minBase,
+			json.referenceGeometry
 		);
 	}
 }

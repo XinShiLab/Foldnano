@@ -17,7 +17,9 @@ export type BackupReason =
 	| 'before_branch_reload'
 	| 'before_conflict_resolve'
 	| 'before_discard'
-	| 'before_restore';
+	| 'before_restore'
+	| 'before_repair'
+	| 'before_import';
 
 export type OverwriteBackupReason = Exclude<BackupReason, 'periodic'>;
 

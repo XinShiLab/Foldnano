@@ -1,7 +1,7 @@
 """
-Mutation Test (foldnano_mini)
+Mutation Test (foldnano.edit)
 =============================
-Exercises every op kind in the foldnano_mini vocabulary against the active
+Exercises every op kind in the foldnano.edit vocabulary against the active
 part. The plugin emits a single mutation log, the host replays it through
 real Part methods inside one snapshotTx, producing one undo step.
 
@@ -30,8 +30,8 @@ of 14 — the report flags this.
 
 from __future__ import annotations
 
-from foldnano.plugin import PluginContext
-from foldnano_mini import LatticedRegion, load_part
+from foldnano import PluginContext
+from foldnano.edit import LatticedRegion, load_part
 
 
 def _pick_lattice_region(part):
@@ -71,7 +71,7 @@ def _pick_freeform_vh(part):
 
 
 def run(ctx: PluginContext) -> None:
-    ctx.log("=== Mutation Test (foldnano_mini) ===")
+    ctx.log("=== Mutation Test (foldnano.edit) ===")
 
     part = load_part(
         ctx.get_part_as_foldnano_json(),
@@ -144,6 +144,8 @@ def run(ctx: PluginContext) -> None:
     # Op 8-10: slot sequence / skip / insertion (on seg_a)
     # ------------------------------------------------------------------
     seg_a.slot_at(5).seq = "A"
+    # A skip or insertion needs the complementary strand (both strands' slots change).
+    part.create_segment(vh=new_vh_a, five_index=10, three_index=0, color="#3366cc")
     seg_a.slot_at(6).set_skip(True)
     seg_a.slot_at(7).set_insertion("AT")
     ctx.log("Applied slot ops at bp 5 (seq), 6 (skip), 7 (insertion) on seg_a")

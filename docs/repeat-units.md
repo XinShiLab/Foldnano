@@ -6,6 +6,8 @@ covers:
   - src/lib/canvasEditor/tools/duplicate.ts
   - src/lib/components/Editor/ToolPanel/RepeatGroupPanel.svelte
   - src/lib/components/Editor/StrandView/temporalLayer/DuplicatePreview.svelte
+  - src/lib/plugin/python/foldnano/edit/repeat.py
+  - src/lib/plugin/python/foldnano/edit/repeat_group.py
 ---
 
 # Repeat Units (Duplicate + Mirror Oligos)
@@ -93,7 +95,7 @@ Implementation (reuse these for Feature 2):
   (`movingEndsOps.canBatchMoveByDelta`); checks positions past the VH end `step`s back.
 - `Part/duplicateOffsets.ts` — `duplicateSnapStep` (LCM of region steps),
   `findNextValidDuplicateDelta`.
-- `commands/strands.ts` — `duplicateOligosCmd` (`snapshotTx`, since it may grow a region).
+- `commands/strands.ts` — `duplicateOligosCmd` (`partSnapshotTx`, since it may grow a region).
 - `canvasEditor/tools/duplicate.ts` — `DuplicateTool` (DUPLICATE mode);
   `strandActions.startDuplicate` enters it; `StrandView/temporalLayer/DuplicatePreview.svelte`
   draws the ghost; state is `strandViewContext.duplicateState` (`$state.raw`, cleared on
@@ -102,7 +104,11 @@ Implementation (reuse these for Feature 2):
 Skip/insert rule for a copied slot at its new bp: if a copy lands opposite it, both
 slot lengths must match; otherwise an existing complementary slot must be plain (a
 copied skip/insertion is mirrored onto it), and a copied skip/insertion with no
-complementary strand at all is rejected.
+complementary strand at all is rejected. One exception: an existing **mirror** whose
+slot already has the copy's length counts as paired and is left as is. The sync
+rebuilds only the changed originals of an instance, so when one strand of a duplex
+original with a skip changes, its rebuilt copy lands opposite the kept copy of the
+other strand, which already carries the matching skip.
 
 ### Repeat groups (Feature 2)
 
@@ -136,6 +142,12 @@ interface MirrorTag {
 oligo ids change on break / crossover / ligation, so a flag that travels with
 the oligo is the stable anchor. Rule 3 (no mirror of a mirror) falls out:
 sources are never mirrors.
+
+**Duplicate region** (`Part/duplicateRegion.ts`, see `docs/dna-model.md`) copies a group only
+when all its originals and mirrors lie wholly in the region: the copy gets a new group (fresh ids,
+`nextGroupName`, same offsets), its copied mirrors are re-tagged to the copied sources with
+`structure` re-derived (the fingerprint includes the VH index), and the sync then finds them up to
+date. Groups reaching outside the region are copied as plain oligos.
 
 **Persistence:** groups, `repeatGroupId` and `mirrorOf` are serialized only
 when set, so files without repeat groups are byte-identical to before. Mirrors
@@ -185,7 +197,8 @@ Segments always stay on the same VH; only the bp position changes.
 ## Mirror regeneration (sync)
 
 `syncRepeatGroups(part)` runs from `HistoryStack` at the end of **every**
-`tx` / `snapshotTx`, after the edit and before the entry is recorded:
+`tx` / `snapshotTx` (and on the edited Part at the end of every `partSnapshotTx`), after
+the edit and before the entry is recorded:
 
 1. Mirrors whose group, instance or source is gone (or whose source left the
    group) are removed.
@@ -206,10 +219,16 @@ Cost is O(oligos) to find group members plus O(nt) of the group's originals
 for fingerprints; unchanged mirrors keep their object identity. Parts without
 groups return immediately.
 
-**History recording:** a targeted `tx` whose sync changed anything is recorded
-as a `documentSnapshot(before, after)` instead of its targeted patches (`before`
-is already captured at the start of `tx`), so the sync never has to express
-itself as patches. Undo/redo replay does not sync; restored state is consistent.
+**Plugin replay:** `replayMutationLog` (`src/lib/plugin/opDispatch.ts`) also runs the
+sync after each replayed op except attribute writes (color, name, scaffold flag,
+modification, slot sequence), because `foldnano.edit` rebuilds mirrors after each op
+in Python: a later op in the log may use bases a mirror just left. Without it, that
+op would hit the stale mirror on the host.
+
+**History recording:** when a targeted `tx`'s sync changes a Part, that Part is
+recorded as a `partSnapshot(before, after)` instead of its targeted patches
+(`tx` copies every Part with repeat-group state up front), so the sync never has
+to express itself as patches. Patches on other Parts stay targeted. Undo/redo replay does not sync; restored state is consistent.
 
 `Part._repeatSyncing` is set while the sync runs; outside it,
 `Part.breakOligoAt`, `removeOligo`, `connectTwoOligos` and `connectSegmentEnds`
@@ -245,6 +264,14 @@ exist.
   into a mirror are reverted, never forwarded to its source.
 - Conflicts show as mismatches via the existing `OligoSegment.mismatchedBps()` +
   `StrandView/MismatchMarkers.svelte` (red rung, `warningContext.mismatch`).
+  Mirrors are ordinary segments in `part.oligos`, so a mirror opposite a real
+  strand is checked like any other pair.
+- **No sequence edit targets a mirror.** The Sequence tool refuses clicks on
+  mirrors with `MIRROR_EDIT_ERROR`: the sync would revert the mirror's bases
+  after their complement had already reached the real opposite strand.
+- The empty-only fill (`Part.fillEmptySequence`, `docs/dna-model.md`) pairs a
+  source's empty bases against the strands opposite all its copies, so the sync
+  can't turn its fill into a mismatch at a copy.
 
 ---
 
@@ -266,15 +293,23 @@ exist.
 - **oxDNA / mrDNA:** `includeMirrors` (default false); the 3D Export menu shows
   "Include mirror copies" when the part has mirrors, exporting the assembled
   multimer.
-- **Plugins** see mirrors as ordinary oligos carrying `mirrorOf`. A
-  `replacePart` apply drops group data — known v1 limitation.
+- **Plugins:** `foldnano.edit` hands mirrors out as read-only `MirrorOligo` /
+  `SegmentView` proxies, rebuilds them in Python after every op (`foldnano/edit/repeat.py`,
+  a port of this sync and of `canDuplicateOligosBy` / `duplicateOligos`), and has
+  ops for the group commands (`create_repeat_group`, `add_repeat_instance`,
+  `remove_repeat_instance`, `detach_repeat_group`, `delete_repeat_group`); see
+  `docs/python-plugin-system.md`. `foldnano_json` plugins see mirrors as ordinary
+  oligos carrying `mirrorOf`. A `replacePart` apply drops group data — known v1
+  limitation.
 
 ---
 
 ## Repeat group panel
 
 `ToolPanel/RepeatGroupPanel.svelte`, inside the Select tool panel when the part
-has groups. Per group: originals count, one chip per copy (offset, remove ✕),
+has groups. The section and each group collapse (component-local state; a lone group
+starts open, several start collapsed); the collapsed group row shows name, originals and
+copy counts. Expanded per group: one chip per copy (offset, remove ✕),
 **Select originals**, **Add copy** (linked placement for that group),
 **Detach** (mirrors become independent oligos, group dissolved), **Delete**
 (mirrors removed; originals stay as normal oligos). Removing the last copy
@@ -305,3 +340,7 @@ deletes the group.
   are the same molecules as their sources. New exporters and oligo lists should
   iterate `part.realOligos`, not `part.oligos`.
 - **Don't allow mirrors of mirrors.**
+- **Keep `foldnano/edit/repeat.py` in step with this sync.** A change to the sync,
+  the fingerprint fields or `canDuplicateOligosBy` must land in the Python port too;
+  `foldnanoEditRepeatReplay.spec.ts` replays a Python-written log on the real `Part`
+  and catches drift.

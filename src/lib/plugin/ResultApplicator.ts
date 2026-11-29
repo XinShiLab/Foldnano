@@ -21,7 +21,7 @@ import type { HistoryStack } from '$lib/commands/history.svelte';
 import type { VStrandJSON } from '$lib/model/io/cadnanoJSON';
 import type { Part } from '$lib/model/Part';
 import { LatticedDesignRegion } from '$lib/model/Part/DesignRegion';
-import { dispatchOp, type MutationOp } from './opDispatch';
+import { MutationReplayError, replayMutationLog, type MutationOp } from './opDispatch';
 import {
 	performReplaceRegion,
 	performReplaceRegionKeepAnnotations,
@@ -128,6 +128,12 @@ export function applyResult(opts: {
 // Strategies
 // ---------------------------------------------------------------------------
 
+/** A replace swaps the Part's content, not which Part it is: the assembly's occurrences and the
+ * editor's active Part refer to it by id. */
+function keepPartIdentity(json: PartJSON, current: Part): PartJSON {
+	return { ...json, id: current.id };
+}
+
 function applyReplacePart(
 	manifest: PluginManifest,
 	primaryArtifact: string,
@@ -135,8 +141,11 @@ function applyReplacePart(
 	partIndex: number,
 	historyStack: HistoryStack
 ): void {
-	historyStack.snapshotTx(`Plugin: ${manifest.name}`, () => {
-		const resultPartJson = JSON.parse(primaryArtifact) as PartJSON;
+	historyStack.partSnapshotTx(`Plugin: ${manifest.name}`, doc.parts[partIndex], () => {
+		const resultPartJson = keepPartIdentity(
+			JSON.parse(primaryArtifact) as PartJSON,
+			doc.parts[partIndex]
+		);
 		doc.parts[partIndex] = performReplacePart(resultPartJson);
 	});
 }
@@ -154,8 +163,11 @@ function applyReplacePartKeepAnnotations(
 			'The design from before the run is unavailable, so annotations cannot be preserved.'
 		);
 	}
-	historyStack.snapshotTx(`Plugin: ${manifest.name}`, () => {
-		const resultPartJson = JSON.parse(primaryArtifact) as PartJSON;
+	historyStack.partSnapshotTx(`Plugin: ${manifest.name}`, doc.parts[partIndex], () => {
+		const resultPartJson = keepPartIdentity(
+			JSON.parse(primaryArtifact) as PartJSON,
+			doc.parts[partIndex]
+		);
 		const { part: newPart, diagnostics } = performReplacePartKeepAnnotations(
 			resultPartJson,
 			preRunSnapshot
@@ -183,17 +195,14 @@ function applyReplayMutationLog(
 		}
 	}
 
-	historyStack.snapshotTx(`Plugin: ${manifest.name}`, () => {
-		for (let i = 0; i < log.length; i++) {
-			const op = log[i];
-			try {
-				dispatchOp(op, part, { activeRegionId });
-			} catch (err) {
-				const reason = err instanceof Error ? err.message : String(err);
-				throw new Error(
-					`Plugin "${manifest.name}" mutation-log replay failed at op ${i} (${op.op}): ${reason}`
-				);
-			}
+	historyStack.partSnapshotTx(`Plugin: ${manifest.name}`, part, () => {
+		try {
+			replayMutationLog(part, log, { activeRegionId });
+		} catch (err) {
+			if (!(err instanceof MutationReplayError)) throw err;
+			throw new Error(
+				`Plugin "${manifest.name}" mutation-log replay failed at op ${err.opIndex} (${err.op.op}): ${err.reason}`
+			);
 		}
 		part.rebuildRspCaches();
 	});
@@ -213,8 +222,8 @@ function applyReplaceRegion(
 		);
 	}
 
-	historyStack.snapshotTx(`Plugin: ${manifest.name}`, () => {
-		const part = doc.parts[partIndex];
+	const part = doc.parts[partIndex];
+	historyStack.partSnapshotTx(`Plugin: ${manifest.name}`, part, () => {
 		const region = part.getRegionById(activeRegionId);
 		if (!region || !(region instanceof LatticedDesignRegion)) {
 			throw new Error(
@@ -249,8 +258,8 @@ function applyReplaceRegionKeepAnnotations(
 		);
 	}
 
-	historyStack.snapshotTx(`Plugin: ${manifest.name}`, () => {
-		const part = doc.parts[partIndex];
+	const part = doc.parts[partIndex];
+	historyStack.partSnapshotTx(`Plugin: ${manifest.name}`, part, () => {
 		const region = part.getRegionById(activeRegionId);
 		if (!region || !(region instanceof LatticedDesignRegion)) {
 			throw new Error(

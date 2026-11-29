@@ -8,6 +8,11 @@ import type { Part } from '../Part';
 import type { SegmentEnd } from './SegmentEnd.svelte';
 import { generateRandomOKLCHColor } from '../colorGenerator';
 import { generateRandomDNA } from '../sequences/sequences'; // added
+import { InvalidOperationError } from '../../errors';
+
+/** A whole-oligo fill runs 5'→3' from the free 5' end, which a ring doesn't have. */
+export const CIRCULAR_FILL_ERROR =
+	"A circular strand has no 5' end to start a sequence from. Break it first, or fill it one segment at a time.";
 
 // export const CONNECT_OLIGOS = Symbol('CONNECT_OLIGOS')
 
@@ -236,6 +241,8 @@ export default class Oligo {
 		// remove the segment from this oligo
 		this.segments.delete(endSegment);
 		endSegment.destroy();
+		// Otherwise undo/redo can't re-register the merged segment's id.
+		endSegment.inPart.unregisterSegment(endSegment);
 	}
 
 	// this is wrong because removing a segment in the middle will create two new oligos, this should be handled in Part
@@ -356,7 +363,11 @@ export default class Oligo {
 	 * if this oligo is circular, breaking at one segment doesn't creates two new oligos
 	 * if this oligo is not circular, create new oligo with newSegment and add all connected segments to it
 	 */
-	breakOligoAt(segment: OligoSegment, index: number, opts?: { newOligoId?: string }): Oligo {
+	breakOligoAt(
+		segment: OligoSegment,
+		index: number,
+		opts?: { newOligoId?: string; newSegmentId?: string }
+	): Oligo {
 		const isOldOligoCircular = this.isCircular; // check if this oligo is circular before breaking
 
 		// if ths is a free end of this oligo, do nothing
@@ -373,7 +384,7 @@ export default class Oligo {
 		// breakSegmentAt handles crossover connections: transfers the 3' connection to the
 		// new stub segment and disconnects/returns the connected segment when breaking at an end.
 
-		const newSegment = segment.breakSegmentAt(index);
+		const newSegment = segment.breakSegmentAt(index, opts?.newSegmentId);
 
 		if (!newSegment) {
 			// no new segment created, return this oligo
@@ -455,29 +466,10 @@ export default class Oligo {
 		return { leftover: remaining, missing };
 	}
 
-	fillRandomSequence(gcContent: number = 0.5, onlyEmpty = false): string {
-		if (onlyEmpty) {
-			const start = this.fivePrimeEndSegment;
-			if (!start) return '';
-			let emptyCount = 0;
-			// eslint-disable-next-line svelte/prefer-svelte-reactivity
-			const visited = new Set<OligoSegment>();
-			let seg: OligoSegment | null = start;
-			while (seg && !visited.has(seg)) {
-				visited.add(seg);
-				emptyCount += seg.slots
-					.filter((s) => s.seq.length > 0 && /^N+$/.test(s.seq))
-					.reduce((a, s) => a + s.seq.length, 0);
-				seg = seg.threePrime.connectedSegment;
-			}
-			if (emptyCount === 0) return '';
-			const random = generateRandomDNA(emptyCount, gcContent);
-			const seq = random.primary5to3;
-			this.fillSequence(seq, false, true);
-			return seq;
-		}
+	fillRandomSequence(gcContent: number = 0.5): string {
 		const needed = this.length;
 		if (needed === 0) return '';
+		if (this.isCircular) throw new InvalidOperationError(CIRCULAR_FILL_ERROR);
 		const random = generateRandomDNA(needed, gcContent);
 		const seq = random.primary5to3;
 		const { leftover, missing } = this.fillSequence(seq);

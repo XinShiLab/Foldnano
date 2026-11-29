@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { v4 as uuidv4 } from 'uuid';
 	import { onMount, untrack } from 'svelte';
 	import type { Stage } from 'svelte-konva';
 	import type { Part } from '../../../model/Part';
@@ -21,9 +22,15 @@
 		overlayPlacementKey,
 	} from '../View3D/overlayTransform';
 	import type { OverlayInstance } from '../View3D/overlayInstance';
+	import { OxDnaReplay } from '../View3D/replay/OxDnaReplay.svelte';
+	import type { ReplayFrameRenderer, VideoSize } from '../View3D/replay/replayVideoExport';
+	import type { SimulationExportRequest } from '$lib/model/io/assemblyNtModel';
+	import type { View3DToolPanelMode } from '../context/EditorViewContext.svelte';
 	import { clearOverlayPlacementCmd, setOverlayPlacementCmd } from '$lib/commands/overlays';
-	import { toast } from 'svelte-sonner';
+	import { notify } from '$lib/notifications/notify.svelte';
 	import { help } from '$lib/components/help/help';
+	import { VIEW_ONLY_PLANE_HELP } from './utils';
+	import { firstPressActivates } from '../context/firstPressActivates';
 
 	type RbsDiagnostics = Pick<
 		SolverResult,
@@ -40,8 +47,14 @@
 	let { part }: Props = $props();
 
 	const editorViewContext = getEditorViewContext();
+	// The first left press on the inactive plane/3D pane only activates it.
+	const activation = firstPressActivates(
+		() => editorViewContext.activeViewer === 'HELIX' || editorViewContext.activeViewer === 'VIEW3D',
+		() => editorViewContext.activateHelixPane()
+	);
 	let csCursorIdx = $derived(editorViewContext.strandViewContext.csCursorIdx);
 	let highlightContext = $derived(editorViewContext.strandViewContext.highlightContext);
+	let oligoLengthLimits = $derived(editorViewContext.strandViewContext.oligoLengthLimits);
 	let hideContext = $derived(editorViewContext.strandViewContext.hideContext);
 	let show3D = $derived(editorViewContext.show3D);
 
@@ -49,6 +62,7 @@
 
 	const helixToolbarController = $state({
 		stage: undefined as Stage | undefined,
+		fitView: undefined as (() => void) | undefined,
 	});
 
 	const view3DToolbarController = $state({
@@ -76,15 +90,18 @@
 		planeSelectionMode: false,
 		pendingBasePlane: 'XY' as 'XY' | 'XZ' | 'YZ',
 		pendingRegionKind: null as import('$lib/model/Part/DesignRegion').RegionKind | null,
-		toolPanelMode: 'inspector' as 'inspector' | 'overlays',
+		toolPanelMode: 'inspector' as View3DToolPanelMode,
+		replay: null as OxDnaReplay | null,
 		onSimulate: undefined as (() => void) | undefined,
 		onResetCamera: undefined as (() => void) | undefined,
 		onFrameActivePlane: undefined as (() => void) | undefined,
 		onClearRelaxed: undefined as (() => void) | undefined,
 		onDownload: undefined as (() => void) | undefined,
+		onCreateReplayFrameRenderer: undefined as
+			((size: VideoSize | null) => ReplayFrameRenderer | null) | undefined,
 		onExportGlb: undefined as (() => void) | undefined,
-		onExportOxDna: undefined as ((opts?: { includeMirrors?: boolean }) => void) | undefined,
-		onExportMrdna: undefined as ((opts?: { includeMirrors?: boolean }) => void) | undefined,
+		onExportOxDna: undefined as ((request?: SimulationExportRequest) => void) | undefined,
+		onExportMrdna: undefined as ((request?: SimulationExportRequest) => void) | undefined,
 		onLoadOverlay,
 		onDuplicateOverlay,
 		onClearOverlay,
@@ -100,6 +117,13 @@
 		onToggleCursor: toggleCursor,
 		onTogglePlanes: togglePlanes,
 		onToggleNtModel: toggleNtModel,
+	});
+
+	// A replay belongs to the part its files were matched against; a new part starts empty.
+	$effect(() => {
+		const replay = new OxDnaReplay(part);
+		untrack(() => (view3DToolbarController.replay = replay));
+		return () => replay.dispose();
 	});
 
 	function toggleShowVH() {
@@ -179,8 +203,17 @@
 
 	async function onLoadOverlay(file: File): Promise<void> {
 		const isPdb = /\.pdb$/i.test(file.name);
+		// The overlay belongs to the Part it was opened for; reading the file can outlast a switch.
+		const targetDoc = editorViewContext.currentDoc;
+		const targetPartId = part.id;
 		try {
 			const text = await file.text();
+			if (editorViewContext.currentDoc !== targetDoc || part.id !== targetPartId) {
+				notify.info('Overlay not added', {
+					description: `${file.name} was opened for another Part; open it again here.`,
+				});
+				return;
+			}
 			const data = isPdb ? parsePdbOverlay(text, file.name) : parseMrdnaOverlay(text, file.name);
 			const sourceKey = overlayPlacementKey(data) ?? '';
 
@@ -192,7 +225,7 @@
 					setOverlayPlacementCmd(
 						editorViewContext.historyStack,
 						part,
-						crypto.randomUUID(),
+						uuidv4(),
 						sourceKey,
 						identityOverlayTransform(),
 						'Add overlay'
@@ -201,7 +234,7 @@
 			} else {
 				// mrDNA: session-only, no persistence.
 				addOverlayInstance({
-					id: crypto.randomUUID(),
+					id: uuidv4(),
 					sourceKey: '',
 					data,
 					transform: identityOverlayTransform(),
@@ -215,7 +248,7 @@
 				data.format === 'pdb'
 					? `${data.stats.chainCount} chains, ${data.stats.residueCount} residues`
 					: `${data.stats.nucleotideCount} nts, ${data.stats.strandCount} strands`;
-			toast.success(`${isPdb ? 'PDB' : 'mrDNA'} overlay loaded`, { description });
+			notify.success(`${isPdb ? 'PDB' : 'mrDNA'} overlay loaded`, { history: true, description });
 		} catch (err) {
 			const description =
 				err instanceof MrdnaOverlayParseError ||
@@ -223,14 +256,14 @@
 				err instanceof Error
 					? err.message
 					: 'Could not parse the selected file.';
-			toast.error('Could not load overlay', { description });
+			notify.error('Could not load overlay', { description });
 		}
 	}
 
 	function onDuplicateOverlay(id: string): void {
 		const src = findOverlay(id);
 		if (!src) return;
-		const newId = crypto.randomUUID();
+		const newId = uuidv4();
 		const transform = cloneOverlayTransform(src.transform);
 		transform.position.x += DUPLICATE_OFFSET_NM; // nudge so the copy is visible
 		if (src.sourceKey) {
@@ -340,6 +373,34 @@
 				: liveFilteredSegments
 	);
 
+	// Part-scoped 3D state. A locked filter holds this Part's segment objects and mrDNA overlays
+	// were lined up with its frame, so another Part drops both (saved PDB placements follow the
+	// Part on their own). The same Part rebuilt by undo or a snapshot keeps its lock, rebound to
+	// the new segment objects.
+	let scopedPart: Part | null = null;
+	$effect(() => {
+		const current = part;
+		untrack(() => {
+			const previous = scopedPart;
+			scopedPart = current;
+			if (!previous || previous === current) return;
+			if (previous.id !== current.id) {
+				view3DToolbarController.lockSelection = false;
+				lockedSegments = null;
+				const overlays = view3DToolbarController.overlays;
+				const kept = overlays.filter((o) => o.sourceKey !== '');
+				if (kept.length !== overlays.length) view3DToolbarController.overlays = kept;
+				const activeId = view3DToolbarController.activeOverlayId;
+				if (activeId && !kept.some((o) => o.id === activeId)) {
+					view3DToolbarController.activeOverlayId = null;
+				}
+			} else if (lockedSegments) {
+				const rebound = [...lockedSegments].map((s) => current.segmentsLookup.get(s.id));
+				lockedSegments = new SvelteSet(rebound.filter((s): s is OligoSegment => !!s));
+			}
+		});
+	});
+
 	function onToggleLock() {
 		view3DToolbarController.lockSelection = !view3DToolbarController.lockSelection;
 		if (view3DToolbarController.lockSelection) {
@@ -365,6 +426,7 @@
 		view3DToolbarController.onFrameActivePlane = view3DFrameActivePlaneFn;
 		view3DToolbarController.onClearRelaxed = view3DClearRelaxedFn;
 		view3DToolbarController.onDownload = view3DDownloadFn;
+		view3DToolbarController.onCreateReplayFrameRenderer = view3DReplayFrameRendererFn;
 		view3DToolbarController.onExportGlb = view3DExportGlbFn;
 		view3DToolbarController.onExportOxDna = view3DExportOxDnaFn;
 		view3DToolbarController.onExportMrdna = view3DExportMrdnaFn;
@@ -384,11 +446,14 @@
 	let view3DFrameActivePlaneFn = $state<(() => void) | undefined>(undefined);
 	let view3DClearRelaxedFn = $state<(() => void) | undefined>(undefined);
 	let view3DDownloadFn = $state<(() => void) | undefined>(undefined);
+	let view3DReplayFrameRendererFn = $state<
+		((size: VideoSize | null) => ReplayFrameRenderer | null) | undefined
+	>(undefined);
 	let view3DExportGlbFn = $state<(() => void) | undefined>(undefined);
-	let view3DExportOxDnaFn = $state<((opts?: { includeMirrors?: boolean }) => void) | undefined>(
+	let view3DExportOxDnaFn = $state<((request?: SimulationExportRequest) => void) | undefined>(
 		undefined
 	);
-	let view3DExportMrdnaFn = $state<((opts?: { includeMirrors?: boolean }) => void) | undefined>(
+	let view3DExportMrdnaFn = $state<((request?: SimulationExportRequest) => void) | undefined>(
 		undefined
 	);
 	let view3DFrameOverlayFn = $state<((id: string) => void) | undefined>(undefined);
@@ -407,10 +472,17 @@
 			: {
 					area: true,
 					title: 'Plane view',
-					text: 'Where the helices of the active region sit. Add helices here in Draw mode; each one gets a row in the strand viewer.',
+					text:
+						editorViewContext.activeRegion?.supportsPlaneViewEditing === false
+							? VIEW_ONLY_PLANE_HELP
+							: editorViewContext.activeRegion?.supportsFreeformPlacement
+								? 'In Draw mode (N), drag to draw an in-plane helix or double-click to add a perpendicular one. Each helix gets a row in the strand viewer.'
+								: 'In Draw mode (N), click an empty lattice cell to add a helix; Select mode only selects and moves. Each helix gets a row in the strand viewer.',
+					newVsCadnano: editorViewContext.activeRegion?.supportsPlaneViewEditing !== false,
 					doc: 'views',
 				}
 	)}
+	{...activation}
 	onpointerdown={() => editorViewContext.activateHelixPane()}
 	onfocusin={() => editorViewContext.activateHelixPane()}
 >
@@ -424,6 +496,7 @@
 				showCursor={view3DToolbarController.showCursor}
 				{csCursorIdx}
 				{highlightContext}
+				{oligoLengthLimits}
 				{hideContext}
 				{filterSegments}
 				focusedSegments={liveFocusedSegments}
@@ -439,6 +512,7 @@
 				bind:frameActivePlaneFn={view3DFrameActivePlaneFn}
 				bind:clearRelaxedFn={view3DClearRelaxedFn}
 				bind:downloadFn={view3DDownloadFn}
+				bind:replayFrameRendererFn={view3DReplayFrameRendererFn}
 				bind:exportGlbFn={view3DExportGlbFn}
 				bind:exportOxDnaFn={view3DExportOxDnaFn}
 				bind:exportMrdnaFn={view3DExportMrdnaFn}
@@ -452,11 +526,16 @@
 				bind:selectedPlaneId={view3DToolbarController.selectedPlaneId}
 				bind:gizmoMode={view3DToolbarController.gizmoMode}
 				showStats={view3DToolbarController.showStats}
+				replay={view3DToolbarController.replay}
+				replayActive={view3DToolbarController.toolPanelMode === 'replay'}
 			/>
 		</div>
 	{/if}
 
 	{#if !show3D}
-		<HelixView {part} focusedSegments={liveFocusedSegments} bind:stageRef />
+		<!-- The plane view sets up Part-scoped state on mount. -->
+		{#key part.id}
+			<HelixView {part} focusedSegments={liveFocusedSegments} bind:stageRef />
+		{/key}
 	{/if}
 </div>

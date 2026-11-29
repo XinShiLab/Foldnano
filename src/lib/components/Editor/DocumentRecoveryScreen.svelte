@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { toast } from 'svelte-sonner';
+	import { notify } from '$lib/notifications/notify.svelte';
 	import { getEditorDocumentSession } from './context/EditorDocumentSession.svelte';
 	import {
 		backupFileName,
@@ -9,6 +9,7 @@
 		type DocumentLoadFailure,
 	} from './context/documentRecovery';
 	import { downloadJsonAsTextFile } from './Toolbar/utils';
+	import { stringifyDesignFile } from '$lib/model/documentFormat';
 
 	interface Props {
 		failure: DocumentLoadFailure;
@@ -35,7 +36,7 @@
 	async function downloadRaw() {
 		const raw = await session.loadRawDocument(failure.docId);
 		if (!raw) {
-			toast.error('The saved data could not be read from browser storage.');
+			notify.error('The saved data could not be read from browser storage.');
 			return;
 		}
 		const base = failure.name?.trim() || failure.docId;
@@ -44,7 +45,7 @@
 
 	function downloadBackup(backup: BackupEntry) {
 		downloadJsonAsTextFile(
-			JSON.stringify(backup.snapshot),
+			stringifyDesignFile(backup.snapshot),
 			backupFileName(failure.name ?? failure.docId, backup.createdAt)
 		);
 	}
@@ -60,12 +61,13 @@
 		restoringId = backup.id;
 		try {
 			const result = await session.restoreBackup(failure.docId, backup);
-			if (result === 'restored') toast.success(`Restored the backup from ${when}`);
+			if (result === 'restored')
+				notify.success(`Restored the backup from ${when}`, { history: true });
 			else if (result === 'not-allowed')
-				toast.error('This design is open in another tab. Restore it there.');
+				notify.error('This design is open in another tab. Restore it there.');
 			else if (result === 'save-failed')
-				toast.error("The backup couldn't be written to browser storage. Download it instead.");
-			else toast.error("The restored version couldn't be opened either. Try an older backup.");
+				notify.error("The backup couldn't be written to browser storage. Download it instead.");
+			else notify.error("The restored version couldn't be opened either. Try an older backup.");
 		} finally {
 			restoringId = null;
 		}
@@ -74,7 +76,7 @@
 
 <div class="absolute inset-0 z-50 overflow-y-auto bg-background">
 	<div class="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-12">
-		<div class="flex flex-col gap-2">
+		<div class="flex flex-col gap-2 select-text">
 			<h1 class="text-xl font-semibold">{title} can't be opened</h1>
 			<p class="text-sm text-muted-foreground">{failure.message}</p>
 			{#if failure.reason !== 'too-new'}

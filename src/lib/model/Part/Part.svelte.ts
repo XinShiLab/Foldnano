@@ -1,8 +1,11 @@
 import { v4 as uuidv4 } from 'uuid';
+import { StickyRecords } from '../stickyEnds/StickyRecords.svelte';
 import Oligo, { type SegmentEnd } from '../Oligo';
 import type OligoSegment from '../Oligo/OligoSegment.svelte';
 import { mirroredSkipInsertSeq } from '../Oligo/OligoSegment.svelte';
+import { fillEmptySequence, type DnaBase, type EmptyFillResult } from './fillEmptySequence';
 import { cloneOligoJsonWithOffset } from '../Oligo/cloneOligoJson';
+import { circularStartSegment } from '../Oligo/oligoKey';
 import type { VirtualHelixFrame } from '../geometry3d/dnaGeometry';
 import { InvalidOperationError, OperationNotSupportedError } from '../../errors';
 
@@ -18,6 +21,8 @@ import {
 	HoneycombRegion,
 	LatticedDesignRegion,
 	SquareRegion,
+	WireframeRegion,
+	type ReferenceGeometry,
 	type RegionKind,
 } from './DesignRegion';
 
@@ -42,6 +47,25 @@ export interface OverlayPlacement {
 		position: { x: number; y: number; z: number };
 		quaternion: [number, number, number, number];
 	};
+}
+
+/**
+ * Where a linked Part's definition comes from (docs/dna-model.md § Assembly). Present only on a
+ * Part linked from another design; the Part's own content is then a cached copy of that source.
+ */
+export interface PartSource {
+	/** Repo-relative path of the source design, for a design in the same GitHub repo. */
+	repoPath?: string;
+	/** Local document id of the source; the only reference for a design kept in this browser. */
+	docId?: string;
+	/** Id of the Part inside the source design. */
+	partId: string;
+	/** GitHub blob SHA of the source file when it was last copied. */
+	blobSha?: string;
+	/** Hash of the copied Part JSON, to tell whether the source has changed since. */
+	contentHash: string;
+	/** ISO time the copy was taken. */
+	linkedAt: string;
 }
 
 export interface RspCoord {
@@ -120,7 +144,7 @@ export class Part {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	private _vhByIndex = new Map<number, VirtualHelix>();
 
-	name: string = 'New_Part';
+	name: string = $state('New_Part');
 	readonly id: string;
 	planes = $state<Plane[]>([]);
 	regions = $state<DesignRegion[]>([]);
@@ -132,7 +156,11 @@ export class Part {
 
 	customModifications: ModificationDef[] = $state([]);
 	overlayPlacements = $state<OverlayPlacement[]>([]);
+	/** Sticky-end pairs and ignored matches with both ends in this Part (docs/sticky-ends.md). */
+	readonly stickyRecords = new StickyRecords(false);
 	repeatGroups = $state<RepeatGroup[]>([]);
+	/** Set on a linked Part only; kept through load and save so no app version drops it. */
+	source: PartSource | null = $state.raw(null);
 	/** True only while `syncRepeatGroups` rewrites mirrors — the one writer allowed to. */
 	_repeatSyncing = false;
 
@@ -350,11 +378,13 @@ export class Part {
 							instances: g.instances.map((i) => ({ ...i })),
 						}))
 					: undefined,
+			...this.stickyRecords.toJSON(),
+			source: this.source ? { ...this.source } : undefined,
 		};
 	}
 
 	static forType(
-		type: 'HONEYCOMB' | 'SQUARE' | 'FREEFORM',
+		type: RegionKind,
 		name: string,
 		id?: string,
 		maxBase?: number,
@@ -363,6 +393,12 @@ export class Part {
 		const part = new Part(name, id);
 		part.initializeDefaultPlaneAndRegion(type, { maxBase, step: options?.step });
 		return part;
+	}
+
+	/** Deep, detached copy of `toJSON()`; see `FoldnanoDocument.snapshot()` for why not
+	 * `$state.snapshot`. */
+	snapshot(): ReturnType<Part['toJSON']> {
+		return JSON.parse(JSON.stringify(this.toJSON()));
 	}
 
 	static fromJSON(json: ReturnType<Part['toJSON']>): Part {
@@ -402,6 +438,8 @@ export class Part {
 			}));
 		}
 		if (json.repeatGroups) part.repeatGroups = json.repeatGroups;
+		part.stickyRecords.load(json);
+		if (json.source) part.source = { ...json.source };
 		part.rebuildRspCaches();
 		part.normalizeVhLengthsToRegion();
 		return part;
@@ -469,10 +507,12 @@ export class Part {
 		const maxBaseOverride = opts?.maxBase;
 
 		switch (kind) {
-			case 'FREEFORM': {
+			case 'FREEFORM':
+			case 'WIREFRAME': {
 				const step = stepOverride;
 				const subStepSize = stepOverride !== undefined ? Math.floor(stepOverride / 3) : undefined;
-				return new FreeformRegion(
+				const RegionClass = kind === 'WIREFRAME' ? WireframeRegion : FreeformRegion;
+				return new RegionClass(
 					name,
 					planeId,
 					undefined,
@@ -587,6 +627,37 @@ export class Part {
 		this.syncListRows();
 	}
 
+	/** Moves a region to `toIndex` in `regions` (clamped); listRows follow the new order. */
+	moveRegion(regionId: string, toIndex: number): void {
+		const from = this.regions.findIndex((r) => r.id === regionId);
+		if (from < 0) return;
+		const target = Math.max(0, Math.min(this.regions.length - 1, toIndex));
+		if (target === from) return;
+		const [region] = this.regions.splice(from, 1);
+		this.regions.splice(target, 0, region);
+		this.syncListRows();
+	}
+
+	/** Reorders `regions` to match `regionIds`; regions not listed keep their relative order at the end. */
+	setRegionOrder(regionIds: readonly string[]): void {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const rank = new Map(regionIds.map((id, i) => [id, i]));
+		const last = regionIds.length;
+		const ordered = [...this.regions].sort(
+			(a, b) => (rank.get(a.id) ?? last) - (rank.get(b.id) ?? last)
+		);
+		this.regions.splice(0, this.regions.length, ...ordered);
+		this.syncListRows();
+	}
+
+	setRegionReferenceGeometry(regionId: string, geometry: ReferenceGeometry | undefined): void {
+		const region = this.getRegionById(regionId);
+		if (!(region instanceof WireframeRegion)) {
+			throw new Error(`Region ${regionId} is not a wireframe region`);
+		}
+		region.referenceGeometry = geometry;
+	}
+
 	removeRegion(regionId: string): void {
 		const hasVhs = this._virtualHelices.some((vh) => vh.regionId === regionId);
 		if (hasVhs) throw new Error(`Cannot remove region ${regionId}: it still has virtual helices`);
@@ -642,6 +713,11 @@ export class Part {
 			this.oligos.add(oligo);
 			this._cacheOligo(oligo);
 		}
+	}
+
+	/** Just the segment at a position: the cheap lookup for per-base loops. */
+	getSegmentAtVh(vhId: string, strandIdx: 0 | 1, bpIndex: number): OligoSegment | null {
+		return this._spatialIndex.getSegmentAt(vhId, strandIdx, bpIndex);
 	}
 
 	getEntitiesAtVh(
@@ -701,6 +777,9 @@ export class Part {
 	}
 
 	getOligoBySegment(segment: OligoSegment): Oligo | null {
+		// O(1) via the index; the membership checks reject an entry that is stale mid-mutation.
+		const indexed = this._spatialIndex.getOligoBySegmentId(segment.id);
+		if (indexed && indexed.segments.has(segment) && this.oligos.has(indexed)) return indexed;
 		for (const oligo of this.oligos) {
 			if (oligo.segments.has(segment)) {
 				return oligo;
@@ -1013,11 +1092,6 @@ export class Part {
 		return newVh;
 	}
 
-	increaseVhsLengthBy(deltaLength: number): void {
-		const region = this.getDefaultRegion();
-		region.increaseVhsLengthBy(deltaLength);
-	}
-
 	createOligo(
 		vh: VirtualHelix,
 		fivePrimeEndIndex: number,
@@ -1279,7 +1353,7 @@ export class Part {
 	 * If those ends are already occupied, `SegmentEnd.connectTo` throws —
 	 * surfacing the conflict instead of silently joining the oligo-global ends.
 	 *
-	 * Used by the `foldnano_mini` op replayer for `connect`. For terminal
+	 * Used by the `foldnano.edit` op replayer for `connect`. For terminal
 	 * segments the result is identical to `connectTwoOligos`.
 	 */
 	connectSegmentEnds(fromSeg: OligoSegment, toSeg: OligoSegment): void {
@@ -1305,7 +1379,11 @@ export class Part {
 			this._uncacheOligo(fromOligo);
 			if (fromOligo !== toOligo) this._uncacheOligo(toOligo);
 
-			if (fromSeg.threePrime.isAdjacentTo(toSeg.fivePrime)) {
+			if (!fromSeg.threePrime.isFree || !toSeg.fivePrime.isFree) {
+				throw new InvalidOperationError("Both the 3' and the 5' end must be free to connect.");
+			}
+			const isMerge = fromSeg.threePrime.isAdjacentTo(toSeg.fivePrime);
+			if (isMerge) {
 				fromSeg.threePrime.mergeTo(toSeg.fivePrime);
 			} else {
 				fromSeg.threePrime.connectTo(toSeg.fivePrime);
@@ -1316,8 +1394,9 @@ export class Part {
 				return;
 			}
 
-			// Migrate toSeg and every downstream-connected segment into fromOligo.
-			let current: OligoSegment | null = toSeg;
+			// Migrate every segment downstream of the junction into fromOligo. A merge has already
+			// destroyed toSeg and handed its 3' connection to fromSeg, so start from fromSeg's.
+			let current: OligoSegment | null = isMerge ? fromSeg.threePrime.connectedSegment : toSeg;
 			while (current && !fromOligo.segments.has(current)) {
 				const owner: Oligo | null = current.oligo;
 				if (owner && owner !== fromOligo) owner.segments.delete(current);
@@ -1337,7 +1416,7 @@ export class Part {
 		oligo: Oligo,
 		breakAtSegment: OligoSegment,
 		breakAtIndex: number,
-		opts?: { newOligoId?: string }
+		opts?: { newOligoId?: string; newSegmentId?: string }
 	): Oligo {
 		// first make sure the oligo is in this part
 		if (!this.oligos.has(oligo)) {
@@ -1365,7 +1444,12 @@ export class Part {
 		return newOligo;
 	}
 
-	removeSegmentFromOligo(oligo: Oligo, segment: OligoSegment): void {
+	/** `opts.newOligoId` names the oligo split off downstream of `segment`, if there is one. */
+	removeSegmentFromOligo(
+		oligo: Oligo,
+		segment: OligoSegment,
+		opts?: { newOligoId?: string }
+	): void {
 		// first make sure the oligo is in this part
 		if (!this.oligos.has(oligo)) {
 			throw new Error('Oligo must be part of this Part to remove a segment from it.');
@@ -1374,7 +1458,9 @@ export class Part {
 		this._uncacheOligo(oligo);
 
 		// break oligo at the segment's three prime end index
-		this.breakOligoAt(oligo, segment, segment.threePrime.index);
+		this.breakOligoAt(oligo, segment, segment.threePrime.index, {
+			newOligoId: opts?.newOligoId,
+		});
 		// break oligo at the segment's five prime end index on the original oligo
 
 		const oligoToRemove = this.breakOligoAt(oligo, segment, segment.fivePrime.index);
@@ -1393,7 +1479,9 @@ export class Part {
 		// it can be a crossover from an oligo to itself (hairpin crossover), but not the same segment
 		const fromSegment = fromOligo.threePrimeEndSegment;
 		if (fromOligo === toOligo && fromSegment === toSegment) {
-			throw new Error('Cannot create crossover on the same segment of the same oligo.');
+			throw new InvalidOperationError(
+				'Cannot create crossover on the same segment of the same oligo.'
+			);
 		}
 
 		// first make sure both oligos are in this part
@@ -1410,7 +1498,7 @@ export class Part {
 			toSegment === toOligo.threePrimeEndSegment &&
 			atIndexTarget === toOligo.threePrime?.index
 		) {
-			throw new Error('Cannot create crossover to a three prime end.');
+			throw new InvalidOperationError('Cannot create crossover to a three prime end.');
 		}
 
 		// if atIndexTarget is 1nt to five prime end on the 5'-segment of toOligo, reject since it will create a one-nt segment
@@ -1422,7 +1510,9 @@ export class Part {
 					? atIndexTarget === fivePrimeIndex + 1
 					: atIndexTarget === fivePrimeIndex - 1;
 			if (isOneNtSegment) {
-				throw new Error('Cannot create crossover that results in a one-nucleotide segment.');
+				throw new InvalidOperationError(
+					'Cannot create crossover that results in a one-nucleotide segment.'
+				);
 			}
 		}
 
@@ -1635,8 +1725,11 @@ export class Part {
 					}
 					continue;
 				}
-				const target = this.getEntitiesAtVh(vh.id, compStrandIdx, newBp).segment?.slotForBp(newBp);
-				if (target && target.seq.length !== 1) {
+				const targetSeg = this.getEntitiesAtVh(vh.id, compStrandIdx, newBp).segment;
+				const target = targetSeg?.slotForBp(newBp);
+				// A kept mirror of a sibling original already carries the matching skip/insertion.
+				const pairedMirror = !!targetSeg?.oligo?.isMirror && target?.seq.length === slot.seq.length;
+				if (target && target.seq.length !== 1 && !pairedMirror) {
 					return fail(
 						`The copy on VH ${vh.index} would land opposite a skip or insertion at bp ${newBp}.`
 					);
@@ -1679,10 +1772,11 @@ export class Part {
 				for (const slot of seg.slots) {
 					if (slot.seq.length === 1) continue;
 					const newBp = slot.bpIndex + delta;
-					const target = this.getEntitiesAtVh(vh.id, compStrandIdx, newBp).segment?.slotForBp(
-						newBp
-					);
-					if (target) complementSyncs.push({ slot: target, len: slot.seq.length });
+					const targetSeg = this.getEntitiesAtVh(vh.id, compStrandIdx, newBp).segment;
+					const target = targetSeg?.slotForBp(newBp);
+					if (!target) continue;
+					if (targetSeg?.oligo?.isMirror && target.seq.length === slot.seq.length) continue;
+					complementSyncs.push({ slot: target, len: slot.seq.length });
 				}
 			}
 		}
@@ -1705,4 +1799,85 @@ export class Part {
 			oligo.clearOwnSequence();
 		}
 	}
+
+	/** Fills the 'N' nucleotides of `segments` (randomly, or with `base`) without changing an
+	 * assigned base or creating a mismatch, linked mirror copies included; see `fillEmptySequence.ts`. */
+	fillEmptySequence(
+		segments: Iterable<OligoSegment>,
+		gcContent = 0.5,
+		base: DnaBase | null = null
+	): EmptyFillResult {
+		return fillEmptySequence(this, segments, gcContent, base);
+	}
+
+	/**
+	 * Writes `sequence` over the oligo 5'→3': one base per plain slot, n per insertion, none per
+	 * skip. A linear oligo starts at its free 5' end; a circular one at `start`'s 5' end, by
+	 * default the segment with the lowest 5' end (as the OligoKey reads it). Only this oligo
+	 * changes: the opposite strand is never filled, so a disagreement shows as a mismatch. A
+	 * changed base clears `isSequenceLocked`.
+	 */
+	setOligoSequence(oligo: Oligo, sequence: string, start: OligoSegment | null = null): void {
+		this._assertNotMirrorEdit(oligo);
+		if (start && !oligo.segments.has(start)) {
+			throw new InvalidOperationError('The start segment is not part of this oligo.');
+		}
+		const fivePrime = oligo.fivePrimeEndSegment;
+		if (fivePrime && start && start !== fivePrime) {
+			throw new InvalidOperationError(
+				"A linear oligo starts at its free 5' end; only a circular oligo takes a start segment."
+			);
+		}
+		const first = fivePrime ?? start ?? circularStartSegment(oligo);
+		const bases = normalizeSequence(sequence);
+		if (bases.length !== oligo.length) {
+			throw new InvalidOperationError(
+				`The oligo holds ${oligo.length} bases; the sequence has ${bases.length}.`
+			);
+		}
+		let cursor = 0;
+		let seg: OligoSegment | null = first;
+		do {
+			if (!seg) break;
+			const need = seg.totalNucleotides;
+			seg.sequence = bases.slice(cursor, cursor + need);
+			cursor += need;
+			seg = seg.threePrime.connectedSegment;
+		} while (seg !== first);
+	}
+
+	/** Base pairs whose two assigned bases aren't complementary (the strand view's red marks). */
+	countMismatchedBasePairs(): number {
+		let count = 0;
+		for (const oligo of this.oligos) {
+			for (const seg of oligo.segments) {
+				// Each pair is seen from both strands; count it once.
+				if (seg.inStrandIndex === 0) count += seg.mismatchedBps().length;
+			}
+		}
+		return count;
+	}
+
+	/** {@link setOligoSequence} for one segment, 5'→3'. */
+	setSegmentSequence(segment: OligoSegment, sequence: string): void {
+		const oligo = segment.oligo;
+		if (oligo) this._assertNotMirrorEdit(oligo);
+		const bases = normalizeSequence(sequence);
+		if (bases.length !== segment.totalNucleotides) {
+			throw new InvalidOperationError(
+				`The segment holds ${segment.totalNucleotides} bases; the sequence has ${bases.length}.`
+			);
+		}
+		segment.sequence = bases;
+	}
+}
+
+const SEQUENCE_LETTERS = /^[ACGTN]*$/;
+
+function normalizeSequence(sequence: string): string {
+	const bases = sequence.toUpperCase();
+	if (!SEQUENCE_LETTERS.test(bases)) {
+		throw new InvalidOperationError('A sequence may only contain A, C, G, T and N.');
+	}
+	return bases;
 }

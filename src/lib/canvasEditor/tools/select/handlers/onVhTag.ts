@@ -1,6 +1,7 @@
 import type { HandlerInstance } from '../../types';
 import type { ViewContext } from '../../../core/views';
 import { reorderVirtualHelixCmd } from '$lib/commands/virtualHelices';
+import { regionMaxBpIdx } from '$lib/components/Editor/StrandView/Grid/regionHeaderGeometry';
 import { removeTempPartsByType } from './drawTempPartsOps';
 
 export function createVhTagHandler(): HandlerInstance {
@@ -36,6 +37,16 @@ export function createVhTagHandler(): HandlerInstance {
 
 			if (!vh) return false;
 			if (!vh.regionId) return false;
+			// Freeform helices get selected so the Select panel's roll/position fields follow them.
+			if (vh.localFrame) {
+				if (evt.shiftKey || evt.metaKey || evt.ctrlKey) {
+					ctx.editorCtx.toggleSelectedFreeformVh(vhIdx);
+				} else {
+					ctx.editorCtx.setSelectedFreeformVhs([vhIdx]);
+				}
+			}
+			// Dragging the tag reorders helices: not on a read-only (linked) Part.
+			if (!ctx.editorCtx.canEditActivePart) return true;
 			const regionRows = ctx.drawingDimensions
 				.getVisibleVhRows()
 				.filter((row) => row.regionId === vh.regionId);
@@ -54,7 +65,7 @@ export function createVhTagHandler(): HandlerInstance {
 				type: 'VhDragPreview',
 				props: {
 					targetRowIdx: startRow.displayRow,
-					maxBpIdx: ctx.part.maxBase,
+					maxBpIdx: regionMaxBpIdx(ctx.part, draggedRegionId),
 				},
 			});
 
@@ -105,7 +116,7 @@ export function createVhTagHandler(): HandlerInstance {
 						type: 'VhDragPreview',
 						props: {
 							targetRowIdx: targetDisplayRow,
-							maxBpIdx: ctx.part.maxBase,
+							maxBpIdx: regionMaxBpIdx(ctx.part, draggedRegionId),
 						},
 					};
 				}

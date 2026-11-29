@@ -1,17 +1,20 @@
 <script lang="ts">
 	import * as Empty from '$lib/components/ui/empty';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { Button } from '$lib/components/ui/button';
-	import { buttonVariants } from '$lib/components/ui/button';
 	import {
 		FolderOpen,
 		FileJson2,
-		Puzzle,
 		UploadCloud,
 		Hexagon,
 		Square,
 		LineSquiggle,
+		Pyramid,
+		Boxes,
 	} from '@lucide/svelte';
+	import { resolve } from '$app/paths';
+	import { notify } from '$lib/notifications/notify.svelte';
 	import Open from './Toolbar/Open.svelte';
 	import { getEditorViewContext } from './context/EditorViewContext.svelte';
 	import { help } from '$lib/components/help/help';
@@ -67,14 +70,31 @@
 		}
 	};
 
+	// Dropped and picked files take the same route: a mesh starts a region, anything else is previewed.
+	const openFiles = (picked: File[]) => {
+		if (picked.length > 1) {
+			notify.error('Drop one file at a time', {
+				description: `${picked.length} files were dropped. Nothing was opened.`,
+			});
+		} else if (picked.length === 1 && picked[0].name.toLowerCase().endsWith('.ply')) {
+			void editorViewContext.startWireframeRegionFromFile(picked[0]);
+		} else if (picked.length === 1) {
+			pendingFiles = picked;
+			isDialogOpen = true;
+		}
+	};
+
 	const handleDrop = (e: DragEvent) => {
 		e.preventDefault();
 		isDragOver = false;
-		const dropped = Array.from(e.dataTransfer?.files ?? []);
-		if (dropped.length > 0) {
-			pendingFiles = dropped;
-			isDialogOpen = true;
-		}
+		openFiles(Array.from(e.dataTransfer?.files ?? []));
+	};
+
+	let fileInput = $state<HTMLInputElement | null>(null);
+	const handlePicked = (e: Event) => {
+		const input = e.currentTarget as HTMLInputElement;
+		openFiles(Array.from(input.files ?? []));
+		input.value = '';
 	};
 </script>
 
@@ -97,7 +117,7 @@
 				area: true,
 				placement: 'left',
 				title: 'Start with a region',
-				text: 'A design is one part made of regions. Each region has its own lattice (or none) and its own base plane; you can add more regions later.',
+				text: 'A design starts as one Part made of regions. Each region has its own lattice (or none) and its own base plane; you can add more regions and Parts later. An assembly instead starts from Parts linked from your other designs.',
 				doc: 'mental-model',
 				newVsCadnano: true,
 			})}
@@ -107,7 +127,7 @@
 			>
 				Start a new design
 			</p>
-			<div class="grid grid-cols-3 gap-2">
+			<div class="grid grid-cols-4 gap-2">
 				{#each regionKinds as kind (kind.value)}
 					<button
 						class="flex flex-col items-center gap-1.5 rounded-md border border-border p-3 text-xs
@@ -120,7 +140,60 @@
 						<span class="text-muted-foreground">Region</span>
 					</button>
 				{/each}
+				<div
+					class="group relative"
+					{@attach help({
+						title: 'Wireframe region',
+						text: 'Experimental. One routing plugin, pyDAEDALUS, is available in the Hub, and more are in progress. It has not been extensively tested in the lab yet, so simulate before ordering staples.',
+						doc: 'wireframe',
+					})}
+				>
+					<button
+						class="relative flex h-full w-full flex-col items-center gap-1.5 rounded-md border border-border p-3 text-xs transition-colors hover:border-primary hover:bg-accent"
+						onclick={() => editorViewContext.enterPlaneSelectionMode('WIREFRAME')}
+					>
+						<Badge
+							variant="outline"
+							class="absolute -top-2 left-1/2 h-4 -translate-x-1/2 bg-background px-1 text-[10px] font-normal text-muted-foreground"
+						>
+							Experimental
+						</Badge>
+						<Pyramid size={20} class="text-orange-500" />
+						<span class="font-medium">Wireframe</span>
+						<span class="text-muted-foreground">Region</span>
+					</button>
+					<!-- pt-1 bridges the hover gap; touch has no hover, so the link stays visible there. -->
+					<div
+						class="pointer-events-none absolute top-full right-0 z-10 pt-1 whitespace-nowrap opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100"
+					>
+						<a
+							class="block rounded-md border border-border bg-popover px-2 py-1 text-xs text-muted-foreground underline underline-offset-2 shadow-sm hover:text-foreground"
+							href={resolve('/docs/[...slug]', { slug: 'guide/wireframe' })}
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							Wireframe support: current status
+						</a>
+					</div>
+				</div>
 			</div>
+			<button
+				class="mt-2 flex w-full items-center gap-3 rounded-md border border-border p-3 text-left text-xs transition-colors
+					enabled:hover:border-primary enabled:hover:bg-accent disabled:opacity-50 pointer-coarse:mt-9"
+				disabled={!editorViewContext.isTabOwner}
+				onclick={() => (editorViewContext.insertLinkedPartDialogOpen = true)}
+				{@attach help({
+					title: 'Assembly',
+					text: 'Start with no Part of your own: pick designs saved in this browser to link in as read-only Parts, then place them in 3D. You can still add editable Parts later.',
+					doc: 'assemblies',
+				})}
+			>
+				<Boxes size={20} class="shrink-0 text-teal-500" />
+				<span class="flex flex-col gap-0.5">
+					<span class="font-medium">Assembly</span>
+					<span class="text-muted-foreground">Link Parts from your other designs</span>
+				</span>
+			</button>
 		</div>
 
 		<div class="flex w-full items-center gap-2">
@@ -137,7 +210,7 @@
 				area: true,
 				placement: 'left',
 				title: 'Open an existing design',
-				text: 'Drop a Foldnano .fn.json or a cadnano .json here; a cadnano file opens as a new document. Plugin .zip files are offered for install.',
+				text: 'Drop a file here or click Open file. A Foldnano design opens as it is; a cadnano design opens as a new design; an ASCII .ply mesh starts a wireframe region; a plugin .zip is offered for install.',
 				doc: 'creating-a-design',
 			})}
 		>
@@ -153,39 +226,41 @@
 					{isDragOver ? 'Drop to open' : 'No design open'}
 				</Empty.Title>
 				<Empty.Description>
-					Drop a <code>.json</code>, <code>.cadnano.json</code>, or <code>.fn.json</code> file here
-					to open it, or drop a plugin <code>.zip</code> to install it.
+					<p>Drop a file here, or open one:</p>
+					<ul class="mt-1 inline-block text-left">
+						<li>a Foldnano design (<code>.fn.json</code>)</li>
+						<li>a cadnano design (<code>.json</code>), as a region in a new design</li>
+						<li>an ASCII PLY mesh (<code>.ply</code>), to start a wireframe region</li>
+						<li>a plugin (<code>.zip</code>), to install it</li>
+					</ul>
 				</Empty.Description>
 			</Empty.Header>
 
 			<Empty.Content>
-				<div class="pointer-events-auto flex gap-2">
+				<div class="pointer-events-auto">
+					<input
+						bind:this={fileInput}
+						type="file"
+						class="hidden"
+						accept=".json,.ply,.zip,application/json,application/zip"
+						onchange={handlePicked}
+					/>
+					<Button onclick={() => fileInput?.click()}>
+						<FolderOpen />
+						Open file…
+					</Button>
 					<Dialog.Root bind:open={isDialogOpen}>
-						<Dialog.Trigger class={buttonVariants({ variant: 'default' })}>
-							<FolderOpen />
-							Open file…
-						</Dialog.Trigger>
 						<Dialog.Content class="sm:max-w-2xl">
 							<Dialog.Header>
-								<Dialog.Title>Load design files here</Dialog.Title>
+								<Dialog.Title>Open file</Dialog.Title>
 								<Dialog.Description>
-									Works for cadnano <code>.json</code>, <code>.cadnano.json</code>,
-									<code>.fn.json</code>, plugin manifests, and local plugin <code>.zip</code> files.
+									A Foldnano design opens as it is, a cadnano design opens as a new design, and a
+									plugin <code>.zip</code> is offered for install.
 								</Dialog.Description>
 							</Dialog.Header>
 							<Open {toggleDialog} initialFiles={pendingFiles} />
 						</Dialog.Content>
 					</Dialog.Root>
-					<Button
-						variant="outline"
-						onclick={() => {
-							pendingFiles = [];
-							isDialogOpen = true;
-						}}
-					>
-						<Puzzle />
-						Install plugin…
-					</Button>
 				</div>
 			</Empty.Content>
 		</Empty.Root>

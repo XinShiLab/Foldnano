@@ -89,8 +89,8 @@ Native Foldnano design files use `.fn.json`. Legacy cadnano `.json` and `.cadnan
 
 ## Environment
 
-Copy `.env.example` to `.env`. During the beta, the app sits behind an access gate: set
-`ALPHA_ACCESS_CODE` to any value and enter it when the app asks, otherwise every page stays locked.
+Copy `.env.example` to `.env`. The app has an optional access gate: leave `ALPHA_ACCESS_CODE`
+empty to open every page, or set it to a code that visitors must enter first.
 
 ## GitHub Integration Setup
 
@@ -140,7 +140,7 @@ Commands live in `src/lib/commands/`. Each command is a plain function that:
 
 ## Adding a Plugin Operation
 
-Freeform-part plugin operations are dispatched through `src/lib/plugin/opDispatch.ts`. Add a new case to the `dispatchOp` switch and a corresponding Python-side method in `src/lib/plugin/python/foldnano_mini/mutations.py`.
+Freeform-part plugin operations are dispatched through `src/lib/plugin/opDispatch.ts`. Add a new case to the `dispatchOp` switch and a corresponding Python-side method in `src/lib/plugin/python/foldnano/edit/mutations.py`.
 
 ## Branch Model
 
@@ -157,5 +157,7 @@ understand them, check that they work, and be ready to explain them in review.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the project's
-[MIT License](LICENSE).
+By contributing, you agree that your code contributions are licensed under the project's
+[MIT License](LICENSE), and your documentation contributions (text and images of the doc site,
+see the README's License section) under [CC BY 4.0](LICENSES/CC-BY-4.0.txt). Code samples inside
+the documentation stay MIT.

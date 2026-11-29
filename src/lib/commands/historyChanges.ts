@@ -4,7 +4,14 @@ import type { DocSnapshot } from '$lib/model/document.svelte';
 import type Oligo from '$lib/model/Oligo';
 import OligoClass, { type OligoSegment, type SegmentEnd } from '$lib/model/Oligo';
 import type { Part } from '$lib/model/Part';
+
+import type { OccurrenceJSON } from '$lib/model/Assembly';
+import type { StickyList, StickyRecord } from '$lib/model/stickyEnds/stickyPairs';
+import type { StickyRecordState } from '$lib/model/stickyEnds/StickyRecords.svelte';
+
+type PartJSON = ReturnType<Part['toJSON']>;
 import { DesignRegion } from '$lib/model/Part';
+import type { ReferenceGeometry } from '$lib/model/Part/DesignRegion';
 import { Plane, type PlaneVec3 } from '$lib/model/Part/Plane.svelte';
 import type { OverlayPlacement } from '$lib/model/Part/Part.svelte';
 import VirtualHelix from '$lib/model/VirtualHelix';
@@ -45,7 +52,6 @@ export type PartMemento = {
 	oligoOrder: string[];
 	oligos: OligoSnapshot[];
 	virtualHelices: VirtualHelixSnapshot[];
-	maxBase?: number;
 	customModifications?: ModificationDef[];
 };
 
@@ -57,6 +63,45 @@ export type PartMementoChange = {
 export type DocumentSnapshotChange = {
 	kind: 'documentSnapshot';
 	snapshot: DocSnapshot;
+};
+
+/** One Part's whole state. Undo and redo name the Part to swap out by id, since a replace
+ * (e.g. a plugin result) may give the new Part a different id than the old one. */
+export type PartSnapshotChange = {
+	kind: 'partSnapshot';
+	replacePartId: string;
+	snapshot: PartJSON;
+};
+
+/** Puts one assembly occurrence back as `occurrence`, at list position `index`. */
+export type OccurrenceSetChange = {
+	kind: 'occurrenceSet';
+	occurrence: OccurrenceJSON;
+	index: number;
+};
+
+export type OccurrenceRemoveChange = {
+	kind: 'occurrenceRemove';
+	id: string;
+};
+
+/** Where a sticky-end record lives: a Part (both ends in it) or the assembly (two Parts). */
+export type StickyRecordHome = { kind: 'part'; partId: string } | { kind: 'assembly' };
+
+/** Puts one sticky-end pair or ignored match back as `record`, at list position `index`. */
+export type StickyRecordSetChange = {
+	kind: 'stickyRecordSet';
+	home: StickyRecordHome;
+	list: StickyList;
+	record: StickyRecord;
+	index: number;
+};
+
+export type StickyRecordRemoveChange = {
+	kind: 'stickyRecordRemove';
+	home: StickyRecordHome;
+	list: StickyList;
+	id: string;
 };
 
 export type PlaneTransformChange = {
@@ -93,6 +138,19 @@ export type RegionRemoveChange = {
 	regionId: string;
 };
 
+export type RegionReferenceGeometryChange = {
+	kind: 'regionReferenceGeometry';
+	partId: string;
+	regionId: string;
+	geometry: ReferenceGeometry | undefined;
+};
+
+export type RegionOrderChange = {
+	kind: 'regionOrder';
+	partId: string;
+	regionIds: string[];
+};
+
 export type OverlayPlacementSetChange = {
 	kind: 'overlayPlacementSet';
 	partId: string;
@@ -110,11 +168,18 @@ export type AtomicChange =
 	| SlotSeqChange
 	| PartMementoChange
 	| DocumentSnapshotChange
+	| PartSnapshotChange
+	| OccurrenceSetChange
+	| OccurrenceRemoveChange
+	| StickyRecordSetChange
+	| StickyRecordRemoveChange
 	| PlaneTransformChange
 	| PlaneAddChange
 	| PlaneRemoveChange
 	| RegionAddChange
 	| RegionRemoveChange
+	| RegionReferenceGeometryChange
+	| RegionOrderChange
 	| OverlayPlacementSetChange
 	| OverlayPlacementRemoveChange;
 
@@ -128,7 +193,6 @@ export type PartScopeSeed = {
 	oligoIds?: string[];
 	segmentIds?: string[];
 	vhIndices?: number[];
-	includeMaxBase?: boolean;
 	includeCustomModifications?: boolean;
 };
 
@@ -172,11 +236,32 @@ type RegionAddPatchDraft = {
 	regionJson: ReturnType<DesignRegion['toJSON']>;
 };
 
+type RegionReferenceGeometryPatchDraft = {
+	partId: string;
+	regionId: string;
+	before: ReferenceGeometry | undefined;
+	after: ReferenceGeometry | undefined;
+};
+
+type RegionOrderPatchDraft = {
+	partId: string;
+	before: string[];
+	after: string[];
+};
+
 type OverlayPlacementPatchDraft = {
 	partId: string;
 	id: string;
 	before: OverlayPlacement | undefined;
 	after: OverlayPlacement | undefined;
+};
+
+type StickyRecordPatchDraft = {
+	home: StickyRecordHome;
+	list: StickyList;
+	id: string;
+	before: StickyRecordState | null;
+	after: StickyRecordState | null;
 };
 
 const stableStringify = (value: unknown) => JSON.stringify(value);
@@ -270,6 +355,21 @@ function applyAtomicChange(doc: FoldnanoDocument, change: AtomicChange): void {
 		case 'documentSnapshot':
 			doc.restore(change.snapshot);
 			break;
+		case 'partSnapshot':
+			doc.replacePartFromJSON(change.replacePartId, change.snapshot);
+			break;
+		case 'occurrenceSet':
+			doc.assembly.put(change.occurrence, change.index);
+			break;
+		case 'occurrenceRemove':
+			doc.assembly.remove(change.id);
+			break;
+		case 'stickyRecordSet':
+			stickyRecordsAt(doc, change.home).put(change.list, change.record, change.index);
+			break;
+		case 'stickyRecordRemove':
+			stickyRecordsAt(doc, change.home).remove(change.list, change.id);
+			break;
 		case 'planeTransform':
 			resolvePart(doc, change.partId).setPlaneTransform(change.planeId, {
 				origin: change.origin,
@@ -289,6 +389,12 @@ function applyAtomicChange(doc: FoldnanoDocument, change: AtomicChange): void {
 			break;
 		case 'regionRemove':
 			resolvePart(doc, change.partId).removeRegion(change.regionId);
+			break;
+		case 'regionReferenceGeometry':
+			resolvePart(doc, change.partId).setRegionReferenceGeometry(change.regionId, change.geometry);
+			break;
+		case 'regionOrder':
+			resolvePart(doc, change.partId).setRegionOrder(change.regionIds);
 			break;
 		case 'overlayPlacementSet':
 			resolvePart(doc, change.partId).setOverlayPlacement(
@@ -345,6 +451,12 @@ function resolveRef(doc: FoldnanoDocument, ref: ModelRef): unknown {
 	}
 }
 
+export function stickyRecordsAt(doc: FoldnanoDocument, home: StickyRecordHome) {
+	return home.kind === 'assembly'
+		? doc.assembly.stickyRecords
+		: resolvePart(doc, home.partId).stickyRecords;
+}
+
 function resolvePart(doc: FoldnanoDocument, partId: string): Part {
 	const part = doc.parts.find((candidate) => candidate.id === partId);
 	if (!part) throw new Error(`Part ${partId} not found in document ${doc.id}`);
@@ -364,9 +476,11 @@ export class PartScopeCapture {
 		this.#seed = normalizeSeed(seed);
 		this.#vhIndicesExistingAtConstruction = new Set(part.virtualHelices.map((vh) => vh.index));
 		this.#before = capturePartMemento(part, this.#seed);
+		recorder.trackOpenScope(this);
 	}
 
 	commit(): void {
+		this.#recorder.untrackOpenScope(this);
 		const expandedSeed = expandSeedAfterMutation(this.#part, this.#seed, this.#before);
 		const before = capturePartMementoFromResolved(
 			this.#part,
@@ -380,19 +494,66 @@ export class PartScopeCapture {
 	}
 }
 
+type OccurrencePatchState = { json: OccurrenceJSON; index: number } | null;
+
 export class HistoryRecorder {
 	#fields: FieldPatchDraft[] = [];
 	#slots: SlotPatchDraft[] = [];
 	#mementos: MementoPatchDraft[] = [];
 	#snapshots: SnapshotPatchDraft[] = [];
+	#partSnapshots: { before: PartJSON; after: PartJSON }[] = [];
+	#occurrences: { id: string; before: OccurrencePatchState; after: OccurrencePatchState }[] = [];
 	#planeTransforms: PlaneTransformPatchDraft[] = [];
 	#planeAdds: PlaneAddPatchDraft[] = [];
 	#planeRemoves: PlaneAddPatchDraft[] = [];
 	#regionAdds: RegionAddPatchDraft[] = [];
 	#regionRemoves: RegionAddPatchDraft[] = [];
+	#regionReferenceGeometries: RegionReferenceGeometryPatchDraft[] = [];
+	#regionOrders: RegionOrderPatchDraft[] = [];
 	#overlayPlacements: OverlayPlacementPatchDraft[] = [];
+	#stickyRecords: StickyRecordPatchDraft[] = [];
+
+	#openScopes = new Set<PartScopeCapture>();
+	#rollbackSteps: (() => void)[] = [];
 
 	constructor(readonly doc: FoldnanoDocument) {}
+
+	trackOpenScope(scope: PartScopeCapture): void {
+		this.#openScopes.add(scope);
+	}
+
+	untrackOpenScope(scope: PartScopeCapture): void {
+		this.#openScopes.delete(scope);
+	}
+
+	/** Registers how to restore state captured before a mutation whose patches are only
+	 * recorded after it (slot and oligo-field diffs), so `rollback()` can undo a throw midway. */
+	onRollback(step: () => void): void {
+		this.#rollbackSteps.push(step);
+	}
+
+	/** Undoes a transaction whose mutation threw, without a whole-document copy: closes the
+	 * scopes still open, applies everything recorded so far in reverse, then the registered
+	 * pre-mutation restores. Best effort per step, so one failure doesn't strand the rest. */
+	rollback(): void {
+		const attempt = (step: () => void) => {
+			try {
+				step();
+			} catch (err) {
+				console.error('History rollback step failed:', err);
+			}
+		};
+		for (const scope of [...this.#openScopes]) attempt(() => scope.commit());
+		let entry: HistoryEntry | null = null;
+		attempt(() => (entry = this.commit('rollback')));
+		for (const change of (entry as HistoryEntry | null)?.undo ?? []) {
+			attempt(() => applyAtomicChanges(this.doc, [change]));
+		}
+		for (const step of this.#rollbackSteps) attempt(step);
+		// A Part method can throw after dropping an oligo from the spatial index and before
+		// re-adding it, which no patch above would notice.
+		for (const part of this.doc.parts) attempt(() => part.rebuildRspCaches());
+	}
 
 	field(ref: ModelRef, field: string, before: unknown, after: unknown): void {
 		this.#fields.push({ ref, field, before, after });
@@ -412,6 +573,15 @@ export class HistoryRecorder {
 
 	documentSnapshot(before: DocSnapshot, after: DocSnapshot): void {
 		this.#snapshots.push({ before, after });
+	}
+
+	partSnapshot(before: PartJSON, after: PartJSON): void {
+		this.#partSnapshots.push({ before, after });
+	}
+
+	/** Targeted patch for one assembly occurrence: add (`before` null), change, or remove. */
+	occurrence(id: string, before: OccurrencePatchState, after: OccurrencePatchState): void {
+		this.#occurrences.push({ id, before, after });
 	}
 
 	planeTransform(
@@ -439,6 +609,31 @@ export class HistoryRecorder {
 		this.#regionRemoves.push({ partId: part.id, regionJson: region.toJSON() });
 	}
 
+	regionReferenceGeometry(
+		part: Part,
+		regionId: string,
+		before: ReferenceGeometry | undefined,
+		after: ReferenceGeometry | undefined
+	): void {
+		this.#regionReferenceGeometries.push({ partId: part.id, regionId, before, after });
+	}
+
+	regionOrder(part: Part, before: string[], after: string[]): void {
+		this.#regionOrders.push({ partId: part.id, before: [...before], after: [...after] });
+	}
+
+	/** Targeted patch for one sticky-end pair or ignored match: add (`before` null), change, or
+	 * remove. */
+	stickyRecord(
+		home: StickyRecordHome,
+		list: StickyList,
+		id: string,
+		before: StickyRecordState | null,
+		after: StickyRecordState | null
+	): void {
+		this.#stickyRecords.push({ home, list, id, before, after });
+	}
+
 	/** Targeted patch for one overlay-placement entry (set/update/clear). */
 	overlayPlacement(
 		part: Part,
@@ -461,14 +656,36 @@ export class HistoryRecorder {
 
 		for (const patch of this.#mementos) {
 			if (sameValue(patch.before, patch.after)) continue;
-			undo.push({ kind: 'partMemento', memento: patch.before });
 			redo.push({ kind: 'partMemento', memento: patch.after });
+		}
+		// Undo unwinds scopes last-in-first-out: a scope committed later captured its "before"
+		// after earlier scopes had already mutated shared VHs, so applying it last would clobber them.
+		for (const patch of [...this.#mementos].reverse()) {
+			if (sameValue(patch.before, patch.after)) continue;
+			undo.push({ kind: 'partMemento', memento: patch.before });
 		}
 
 		for (const patch of this.#snapshots) {
 			if (sameValue(patch.before, patch.after)) continue;
 			undo.push({ kind: 'documentSnapshot', snapshot: patch.before });
 			redo.push({ kind: 'documentSnapshot', snapshot: patch.after });
+		}
+
+		const occurrenceChange = (id: string, state: OccurrencePatchState): AtomicChange =>
+			state
+				? { kind: 'occurrenceSet', occurrence: state.json, index: state.index }
+				: { kind: 'occurrenceRemove', id };
+		const occurrencePatches = this.#occurrences.filter((p) => !sameValue(p.before, p.after));
+		// List positions are only right when patches unwind in reverse.
+		for (const patch of occurrencePatches) redo.push(occurrenceChange(patch.id, patch.after));
+		for (const patch of [...occurrencePatches].reverse()) {
+			undo.push(occurrenceChange(patch.id, patch.before));
+		}
+
+		for (const patch of this.#partSnapshots) {
+			if (sameValue(patch.before, patch.after)) continue;
+			undo.push({ kind: 'partSnapshot', replacePartId: patch.after.id, snapshot: patch.before });
+			redo.push({ kind: 'partSnapshot', replacePartId: patch.before.id, snapshot: patch.after });
 		}
 
 		for (const patch of this.#fields) {
@@ -519,6 +736,18 @@ export class HistoryRecorder {
 			redo.push({ kind: 'regionRemove', partId: patch.partId, regionId: patch.regionJson.id });
 		}
 
+		for (const { partId, regionId, before, after } of this.#regionReferenceGeometries) {
+			if (sameValue(before, after)) continue;
+			undo.push({ kind: 'regionReferenceGeometry', partId, regionId, geometry: before });
+			redo.push({ kind: 'regionReferenceGeometry', partId, regionId, geometry: after });
+		}
+
+		for (const { partId, before, after } of this.#regionOrders) {
+			if (sameValue(before, after)) continue;
+			undo.push({ kind: 'regionOrder', partId, regionIds: before });
+			redo.push({ kind: 'regionOrder', partId, regionIds: after });
+		}
+
 		for (const patch of this.#overlayPlacements) {
 			if (sameValue(patch.before, patch.after)) continue;
 			undo.push(
@@ -533,6 +762,18 @@ export class HistoryRecorder {
 			);
 		}
 
+		const stickyChange = (
+			patch: StickyRecordPatchDraft,
+			state: StickyRecordState | null
+		): AtomicChange =>
+			state
+				? { kind: 'stickyRecordSet', home: patch.home, list: patch.list, ...state }
+				: { kind: 'stickyRecordRemove', home: patch.home, list: patch.list, id: patch.id };
+		const stickyPatches = this.#stickyRecords.filter((p) => !sameValue(p.before, p.after));
+		// List positions are only right when patches unwind in reverse.
+		for (const patch of stickyPatches) redo.push(stickyChange(patch, patch.after));
+		for (const patch of [...stickyPatches].reverse()) undo.push(stickyChange(patch, patch.before));
+
 		return undo.length || redo.length ? { label, undo, redo } : null;
 	}
 }
@@ -542,7 +783,6 @@ function normalizeSeed(seed: PartScopeSeed): Required<PartScopeSeed> {
 		oligoIds: [...(seed.oligoIds ?? [])],
 		segmentIds: [...(seed.segmentIds ?? [])],
 		vhIndices: [...(seed.vhIndices ?? [])],
-		includeMaxBase: seed.includeMaxBase ?? false,
 		includeCustomModifications: seed.includeCustomModifications ?? false,
 	};
 }
@@ -562,7 +802,6 @@ function capturePartMemento(part: Part, seed: Required<PartScopeSeed>): PartMeme
 		virtualHelices: part.virtualHelices
 			.filter((vh) => resolved.vhIndices.has(vh.index))
 			.map((vh) => vh.toJSON()),
-		maxBase: seed.includeMaxBase ? part.maxBase : undefined,
 		customModifications: seed.includeCustomModifications
 			? JSON.parse(JSON.stringify(part.customModifications))
 			: undefined,
@@ -578,7 +817,6 @@ function capturePartMementoFromResolved(
 ): PartMemento {
 	const currentBefore = capturePartMemento(part, {
 		...expandedSeed,
-		includeMaxBase: originalSeed.includeMaxBase,
 		includeCustomModifications: originalSeed.includeCustomModifications,
 	});
 	const beforeOligos = new Map(before.oligos.map((oligo) => [oligo.id, oligo]));
@@ -784,10 +1022,6 @@ function applyPartMemento(part: Part, memento: PartMemento): void {
 	orderedOligos.push(...oligosById.values());
 	part.oligos = new SvelteSet<Oligo>(orderedOligos);
 
-	if (memento.maxBase !== undefined) {
-		const delta = memento.maxBase - part.maxBase;
-		if (delta !== 0) part.increaseVhsLengthBy(delta);
-	}
 	if (memento.customModifications !== undefined) {
 		part.customModifications = memento.customModifications;
 	}

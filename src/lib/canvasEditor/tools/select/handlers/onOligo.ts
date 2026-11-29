@@ -1,5 +1,5 @@
-import type { SegmentEnd } from '../../../../model/Oligo';
 import type { HandlerInstance } from '../../types';
+import { expandOligoEnds, filterEndsByStrandType } from '../selectUtils';
 
 export function createOligoHandler(): HandlerInstance {
 	return {
@@ -14,31 +14,9 @@ export function createOligoHandler(): HandlerInstance {
 			ctx.strandCtx.hoverOligo = oligo;
 			ctx.strandCtx.hoverSegment = null; // clear segment hover if any
 
-			const selectedEnds = Array.from(oligo.allEnds);
+			let selectedEnds = expandOligoEnds(ctx.part, oligo, ctx.strandCtx.selectAllMode);
 
-			// if ctx.strandCtx.selectAllMode is SAME_COLOR or SAME_MODI, select all oligos with same color/modification
-			if (ctx.strandCtx.selectAllMode === 'SAME_COLOR') {
-				const targetColor = oligo.color;
-				const allEnds: Set<SegmentEnd> = new Set();
-				ctx.part.oligos.forEach((o) => {
-					if (o.color === targetColor) {
-						o.allEnds.forEach((end) => allEnds.add(end));
-					}
-				});
-				selectedEnds.push(...Array.from(allEnds));
-			}
-
-			if (ctx.strandCtx.selectAllMode === 'SAME_LENGTH') {
-				const targetLength = oligo.length;
-				const allEnds: Set<SegmentEnd> = new Set();
-				ctx.part.oligos.forEach((o) => {
-					if (o.length === targetLength) {
-						o.allEnds.forEach((end) => allEnds.add(end));
-					}
-				});
-				selectedEnds.push(...Array.from(allEnds));
-			}
-
+			selectedEnds = filterEndsByStrandType(selectedEnds, ctx.strandCtx.selectionFilter);
 			if (selectedEnds.length === 0) return true;
 
 			if (!evt.shiftKey) {
@@ -56,13 +34,6 @@ export function createOligoHandler(): HandlerInstance {
 
 			return true; // handled; tool will delegate to WITH_SELECTION
 		},
-		// move() {
-		//   console.log('OLIGO move');
-		//   return false;
-		// },
-		// up() { return false; },
-
-		// contextmenu handler removed - now handled by ContextMenuBehavior
 
 		reset() {
 			/* no local moving state */

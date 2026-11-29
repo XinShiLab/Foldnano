@@ -28,6 +28,8 @@ export interface RunPluginRequest {
 	pluginCode?: string;
 	/** Zip bundle to extract and execute (mutually exclusive with pluginCode) */
 	pluginZipData?: ArrayBuffer;
+	/** Zip-relative file to load instead of plugin.py (an agent script run); default plugin.py. */
+	entrypointPath?: string;
 	/** Human-readable label for logs and error messages */
 	pluginLabel: string;
 	format: PluginFormat;
@@ -50,12 +52,21 @@ export interface RunPluginRequest {
 	activeRegionId?: string | null;
 	/**
 	 * Load the Pyodide distribution packages `pluginCode` imports before running it. Set for
-	 * code-editor source, which has no manifest `requirements` to install at activation.
+	 * code-editor source, which has no manifest `requirements` to install at activation. With
+	 * `pluginZipData` too (an owned plugin's draft), the zip runs and `pluginCode` is only scanned.
 	 */
 	loadImports?: boolean;
 }
 
-export type WorkerRequest = InitRuntimeRequest | InstallPluginRequest | RunPluginRequest;
+/** Map a script's imports to the Pyodide distribution packages that provide them. */
+export interface ResolveImportsRequest {
+	type: 'RESOLVE_IMPORTS';
+	requestId: string;
+	code: string;
+}
+
+export type WorkerRequest =
+	InitRuntimeRequest | InstallPluginRequest | RunPluginRequest | ResolveImportsRequest;
 
 /** Sandbox bootstrap → worker: carries the MessagePort all protocol traffic then uses. */
 export const SANDBOX_PORT_HANDOFF = 'SANDBOX_PORT_HANDOFF';
@@ -101,7 +112,7 @@ export interface PluginResultResponse {
 	pluginResult: Record<string, unknown> | null;
 	/**
 	 * Foldnano_mini mutation log set via ctx.set_result_mutation_log(...).
-	 * Present only when the plugin format is foldnano_mini.
+	 * Present only when the plugin format is foldnano_edit.
 	 */
 	mutationLog: Record<string, unknown>[] | null;
 	/** All log lines captured during the run */
@@ -115,6 +126,19 @@ export interface PluginErrorResponse {
 	traceback: string;
 	/** Log lines captured before the crash, if any. */
 	logs: string[];
+}
+
+export interface ImportsResolvedResponse {
+	type: 'IMPORTS_RESOLVED';
+	requestId: string;
+	/** Distribution package names, sorted; imports no package provides are left out. */
+	packages: string[];
+}
+
+export interface ImportsErrorResponse {
+	type: 'IMPORTS_ERROR';
+	requestId: string;
+	error: string;
 }
 
 /** Streaming log line emitted during plugin execution */
@@ -131,4 +155,6 @@ export type WorkerResponse =
 	| InstallErrorResponse
 	| PluginResultResponse
 	| PluginErrorResponse
+	| ImportsResolvedResponse
+	| ImportsErrorResponse
 	| PluginLogResponse;

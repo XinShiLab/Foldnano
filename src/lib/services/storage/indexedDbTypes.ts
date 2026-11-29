@@ -3,7 +3,7 @@ import type { GitHubFileMetadata, GitHubRepoContext } from './githubTypes';
 import type { GitHubLocalOnlyEntry } from './stores/GitHubExplorerStateStore';
 
 export const FOLDNANO_INDEXED_DB_NAME = 'foldnano-db';
-export const FOLDNANO_INDEXED_DB_VERSION = 7;
+export const FOLDNANO_INDEXED_DB_VERSION = 8;
 
 export const FOLDNANO_INDEXED_DB_STORES = {
 	documents: 'documents',
@@ -22,6 +22,10 @@ export const FOLDNANO_INDEXED_DB_STORES = {
 export const LOCAL_BACKUP_INTERVAL_MS = 10 * 60 * 1000;
 /** One timeline per document across all backup reasons. Meant to become a user setting. */
 export const MAX_LOCAL_BACKUPS_PER_DOC = 5;
+
+/** The error log keeps at most this many entries, and none older than `ERROR_LOG_MAX_AGE_MS`. */
+export const MAX_ERROR_LOG_ENTRIES = 50;
+export const ERROR_LOG_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface IndexedDbDocumentRecord extends DocumentMetadata {
 	documentUpdatedAt: number;
@@ -62,6 +66,28 @@ export interface IndexedDbLocalFolderEntryRecord {
 	path: string;
 }
 
+/**
+ * A File System Access handle the user granted (`src/lib/services/fileAccess/`). Handles are
+ * structured-cloneable; the files themselves are never stored. Permission is per tab and session.
+ */
+export interface IndexedDbFileHandleRecord {
+	id: string;
+	kind: 'file' | 'directory';
+	/** Which feature linked it; the store itself attaches no meaning. */
+	purpose: 'plugin-dev' | 'design';
+	/** Folder or file name at link time, for display when the handle can't be read. */
+	name: string;
+	handle: FileSystemHandle;
+	createdAt: number;
+	lastUsedAt: number;
+}
+
+/** Small app-level preference keyed by name (e.g. plugin dev mode). */
+export interface IndexedDbSettingRecord {
+	key: string;
+	value: unknown;
+}
+
 export interface IndexedDbMigrationRecord {
 	key: string;
 	version: number;
@@ -81,6 +107,10 @@ export interface ErrorLogRecord {
 	severity: 'warning' | 'error';
 	appVersion: string;
 	commitHash: string;
+	/** Times this error was reported in the session that logged it; absent means once. */
+	count?: number;
+	/** Timestamp of the latest repeat, when `count` > 1. */
+	lastSeenAt?: number;
 }
 
 export interface IndexedDbPluginRecord {
@@ -91,6 +121,14 @@ export interface IndexedDbPluginRecord {
 	sidePanelCode?: string;
 	/** Persisted enable/disable toggle for builtin plugins */
 	enabled?: boolean;
+	/** Present for plugins made from Script Lab; marks them editable (`PluginAuthoring`). */
+	authoring?: { source: 'scriptLab'; lastExportedVersion?: string };
+	/** Unsaved edit of an owned plugin's plugin.py. */
+	draftCode?: string;
+	/** Validated SVG text of `manifest.icon`, read from the zip at install. */
+	iconSvg?: string;
+	/** Plugin dev mode: the manifest is the last one read from this linked folder. */
+	linked?: { handleId: string; folderName: string };
 }
 
 /**

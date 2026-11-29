@@ -6,6 +6,7 @@ covers:
   - scripts/docs-check.ts
   - scripts/lint-changed.sh
   - scripts/screenshots-to-webp.sh
+  - scripts/docs-screenshots.ts
   - scripts/vite-third-party-licenses.ts
   - scripts/vite-sandbox-worker.ts
   - scripts/vite-pyodide.ts
@@ -34,9 +35,12 @@ A dirty `vite.config.ts` or `package.json` makes `vitest --changed` rerun every 
 ## Sandbox worker source (`?sandbox-worker`)
 
 `scripts/vite-sandbox-worker.ts` resolves `import source from './x.worker.ts?sandbox-worker'` to the
-worker bundled by esbuild into one classic IIFE string, with `?raw` imports inlined and
-`import.meta.env` replaced by Vite's env object. The Python plugin sandbox starts it from a `blob:`
-URL inside an opaque-origin iframe, where module workers fail silently (see
+worker bundled by esbuild into one self-contained ES module string, with `import.meta.env` replaced by Vite's
+env object. esbuild has no `import.meta.glob`, so the plugin provides
+`virtual:foldnano-python-packages` instead: every `.py` file of the bundled Python packages
+(`foldnano`, `foldnano.edit`), read at bundle time, so a new module ships without touching the
+worker. In dev, adding or removing a module there invalidates the bundle and reloads the page. The Python plugin sandbox starts it as a module worker from a
+`data:` URL inside an opaque-origin iframe, where a `blob:` module worker fails silently (see
 `docs/python-plugin-system.md` § Sandbox). It runs the same way in dev and build and registers
 every bundled input as a watch file. `esbuild` is a direct devDependency for this plugin.
 Other workers (e.g. rigid-body simulation) still use Vite's normal worker pipeline.
@@ -76,21 +80,32 @@ by hand in the file header, the About dialog and `THIRD_PARTY_NOTICES.md`.
 
 - **pre-commit** — `lint-staged` (Prettier on staged files), then `docs-check.ts --staged`,
   which only warns.
-- **pre-push** — Git LFS.
+- **pre-push** — Git LFS. It first runs `.husky/pre-push.local` if present: an untracked,
+  gitignored per-clone hook for a maintainer's own checks (e.g. a push guard). Git sends the
+  pushed refs on stdin only once, so the hook buffers them and pipes them to both steps; a local
+  hook that reads stdin directly would otherwise starve `git lfs pre-push` and skip LFS uploads.
 
 ## CI (`.github/workflows/ci.yml`)
 
 GitHub Actions runs on every pull request and on pushes to `main`: a frozen-lockfile install,
-then `pnpm lint` (which includes `docs:verify`), `pnpm check`, `pnpm test:all` and `pnpm build`,
-the same commands as a local final check. Node comes from `.nvmrc` and pnpm from `package.json`
+then `pnpm lint` (which includes `docs:verify`), `pnpm check`, `pnpm test:all`, `pnpm build` and
+`pnpm test:python` (pytest for the bundled `foldnano` / `foldnano.edit` packages, via uv), the same
+commands as a local final check. Node comes from `.nvmrc` and pnpm from `package.json`
 `packageManager`, so CI and local machines use the same versions. The checkout fetches Git LFS
-files because the bundled plugin wheel lives there. The build needs no secrets: server code reads
+files because the bundled plugin wheel and the doc-site `.webp` screenshots live there. `src/lib/plugin/python/.python-version` pins
+the Python uv uses to the pinned Pyodide's minor version (`PYODIDE_PYTHON_VERSION`); bump both
+together. The build needs no secrets: server code reads
 its environment at runtime (`$env/dynamic/private`), and Vercel deploys separately.
 
 ## Repo-maintenance scripts
 
 - **`scripts/docs-check.ts`** (`pnpm docs:check`, `pnpm docs:verify`) — reads each doc's
-  `covers:` front matter. `docs:check` warns about covered code that changed without its doc;
+  `covers:` front matter, in `docs/*.md` and in the doc-site pages under `src/content/guide/` and
+  `src/content/plugin-development/`. Site pages opt in (only those with `covers:` are loaded);
+  they replaced the retired `docs/user-manual.md` and plugin development guide. mdsvex keeps
+  `covers:` in page metadata, but the doc site reads only named fields and the agent markdown
+  strips front matter. The three plugin API reference pages are also checked against the code by
+  `src/lib/plugin/python/tests/test_api_reference_pages.py` (`pnpm test:python`). `docs:check` warns about covered code that changed without its doc;
   `docs:verify` fails if a doc lacks front matter, a glob matches no tracked file, or a
   backticked repo path in a doc no longer exists (gitignored paths, i.e. generated outputs, are
   accepted so a fresh clone passes). `pnpm lint` runs `docs:verify`.
@@ -98,8 +113,18 @@ its environment at runtime (`$env/dynamic/private`), and Vercel deploys separate
   on uncommitted files, or on everything since the merge-base with a given ref.
 - **`scripts/screenshots-to-webp.sh`** (`pnpm screenshots:webp [files…]`) — converts doc-site
   screenshots under `static/screenshots/` to lossless WebP (needs `cwebp`) and deletes the PNGs.
-  Screenshots are WebP, committed without Git LFS (only `*.png` is LFS-tracked); point guide
-  image links at the `.webp` file.
+  Screenshots are WebP and, like the other binaries in `.gitattributes` (`*.png`, `*.pdf`, …),
+  stored with Git LFS; point guide image links at the `.webp` file.
+- **`scripts/docs-screenshots.ts`** (`pnpm screenshots:capture [set…]`) — retakes scripted
+  doc-site screenshots from the running dev server (`BASE_URL`, default `localhost:5173`; it never
+  starts one). Playwright drives its own Chromium, or the installed Chrome when that isn't
+  downloaded, in a fresh profile: no designs, cookies or sign-ins of the developer's browser are
+  used. Each set seeds its fixture through the app's own modules (`import('/src/…')` served by
+  Vite), so fixtures follow the current model and format; it closes the first-visit welcome and
+  privacy notice, captures, and converts to WebP under `static/screenshots/guide/<set>/`.
+  `SCREENSHOTS_OUT=<dir>` keeps PNGs elsewhere for trying a set out. Only the `assemblies` set is
+  scripted so far; older guide images were taken by hand. Rerun a set when its page's UI changes
+  and review the image diff.
 
 ## Boundaries / Don'ts
 
@@ -112,4 +137,7 @@ its environment at runtime (`$env/dynamic/private`), and Vercel deploys separate
   must stay a classic, self-contained string for the opaque-origin sandbox.
 - Don't add steps to CI that the local commands don't have. CI should run exactly what a
   contributor can run before pushing, so a red check is reproducible locally.
+- Don't hard-code cookie versions or fixed screen coordinates in the screenshot script; dismiss
+  notices and find controls through the UI (roles, labels), and place pointer actions relative to
+  elements, so a set breaks loudly instead of capturing a stale state.
 - Keep the docs-check hook a warning. Blocking commits on docs makes people skip the hook.

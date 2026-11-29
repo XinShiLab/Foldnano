@@ -2,6 +2,7 @@
 	import { type Stage } from 'svelte-konva';
 	import {
 		Shrink,
+		Scan,
 		ArrowLeftFromLine,
 		ArrowRightFromLine,
 		TextAlignStart,
@@ -14,6 +15,7 @@
 		EyeOff,
 		LayoutPanelTop,
 		Diameter,
+		Magnet,
 	} from '@lucide/svelte/icons';
 	import * as Kbd from '$lib/components/ui/kbd/index.js';
 	import * as ButtonGroup from '$lib/components/ui/button-group/index.js';
@@ -26,17 +28,26 @@
 
 	import { help } from '$lib/components/help/help';
 	import { modKeySymbol } from '$lib/utils/platform';
+	import { exportBaseName } from '$lib/model/io/designFileName';
 
 	import { removeSelection, startDuplicate } from '../strandActions';
 	import { getEditorViewContext } from '../context/EditorViewContext.svelte';
 	import type { CanHide, CanHighlight, CanWarn } from '../context/types';
+	import {
+		MAX_OLIGO_LENGTH_LIMIT,
+		MIN_OLIGO_LENGTH_LIMIT,
+		parseOligoLengthLimit,
+		type OligoLengthLimits,
+	} from '../context/oligoHighlight';
 	import type { Part } from '$lib/model/Part';
 	import EditorModeToggleGroup from '../Toolbar/EditorModeToggleGroup.svelte';
+	import DesignIssuesMenu from './DesignIssuesMenu.svelte';
 
 	import Badge from '../../ui/badge/badge.svelte';
 	import { exportStageAsPng } from '../utils';
 	import { downloadStrandViewSvg } from './exportSvg';
 	import { changeRegionLengthCmd } from '$lib/commands/regions';
+	import { scrollStrip } from '$lib/components/scroll-strip/scroll-strip';
 	import {
 		applyEndAlignment,
 		planEndAlignment,
@@ -46,24 +57,43 @@
 	interface Props {
 		part: Part;
 		stage: Stage | undefined;
-		updateViewportBounds: () => void;
-		updateViewportScale: () => void;
+		fitView: () => void;
+		resetView: () => void;
 	}
 
-	let { part, stage, updateViewportBounds, updateViewportScale }: Props = $props();
+	let { part, stage, fitView, resetView }: Props = $props();
 
 	const ctx = getEditorViewContext();
 	const strandCtx = $derived(ctx.strandViewContext);
-	const isReadOnly = $derived(!ctx.isTabOwner);
+	const isReadOnly = $derived(!ctx.canEditActivePart);
 
 	let history = $derived(ctx.historyStack);
 	let hasScaffold = $derived(Array.from(part.oligos).some((o) => o.isScaffold));
 
 	const HIGHLIGHT_LABELS: Partial<Record<CanHighlight, string>> = {
 		modification_site: 'with modifications',
+		sticky_end_matches: 'sticky end matches',
 	};
 	const highlightLabel = (type: CanHighlight) =>
 		HIGHLIGHT_LABELS[type] ?? type.replaceAll('_', ' ');
+
+	const LENGTH_LIMIT_OF: Partial<Record<CanHighlight, keyof OligoLengthLimits>> = {
+		longer_than: 'longerThan',
+		shorter_than: 'shorterThan',
+	};
+
+	// Typing a valid length also turns its highlight on, so the edit shows straight away.
+	function setLengthLimit(type: CanHighlight, limit: keyof OligoLengthLimits, raw: string) {
+		const value = parseOligoLengthLimit(raw);
+		if (value === null) return;
+		strandCtx.oligoLengthLimits[limit] = value;
+		strandCtx.highlightContext[type] = true;
+	}
+
+	// The menu would take digits for typeahead and arrows for item focus; Escape still closes it.
+	function keepKeyInInput(e: KeyboardEvent) {
+		if (e.key !== 'Escape') e.stopPropagation();
+	}
 
 	// let isColorPickerOpen = $derived(ctx.editorMode === 'PAINT');
 	// let isEndModificationOpen = $derived(ctx.editorMode === 'MODIFICATION');
@@ -78,16 +108,8 @@
 		increaseLengthBy = 0;
 	});
 
-	function resetScale(viewer: Stage | undefined) {
-		if (!viewer) return;
-		const node = viewer.node;
-		node.scale({ x: 1, y: 1 });
-		node.position({ x: 0, y: 0 });
-		updateViewportScale();
-		updateViewportBounds();
-	}
-
 	const activeRegion = $derived(ctx.activeRegion);
+	const regionSuffix = $derived(activeRegion ? ` (${activeRegion.name})` : '');
 
 	function reduceUnusedVhLength() {
 		const region = activeRegion;
@@ -133,6 +155,21 @@
 
 	// let exportImagePixelScale = $state(2);
 	let exportImagePixelScale = $derived(2 / ctx.strandViewContext.viewportScale);
+	// Without a scaffold flag the lock check is vacuously true, which used to read as a green "all good".
+	const scaffoldState = $derived<'none' | 'current' | 'stale'>(
+		!part.hasScaffold ? 'none' : part.isAllScaffoldSequenceLocked ? 'current' : 'stale'
+	);
+	const SCAFFOLD_BADGE_CLASS = {
+		none: 'bg-muted-foreground/60 hover:bg-muted-foreground',
+		current: 'bg-lime-800 hover:bg-lime-500 dark:bg-lime-700 dark:hover:bg-lime-500',
+		stale: 'bg-red-800 hover:bg-red-500 dark:bg-red-700 dark:hover:bg-red-500',
+	} as const;
+	const SCAFFOLD_TOOLTIP = {
+		none: 'No scaffold is set. Right-click an oligo and choose Set as Scaffold.',
+		current: 'The scaffold sequence is applied and current.',
+		stale: 'Re-apply your scaffold sequence if this is red!',
+	} as const;
+
 	// const isAllScaffoldSequenceLocked = $derived.by(() => {
 	//   if (!part || part.oligos.size === 0) return false;
 	//   if (!part.hasScaffold) return false;
@@ -147,6 +184,7 @@
 
 <div
 	class="flex h-8 min-w-0 flex-1 scrollbar-none items-center gap-2 overflow-x-auto overflow-y-hidden [&::-webkit-scrollbar]:hidden"
+	{@attach scrollStrip}
 >
 	<!-- Reset View -->
 	<ButtonGroup.Root class="shrink-0">
@@ -154,10 +192,24 @@
 			variant="ghost"
 			size="icon-sm"
 			title="Reset view"
-			onclick={() => resetScale(stage)}
-			{@attach help({ text: 'Return the strand view to its default zoom and position.' })}
+			onclick={resetView}
+			{@attach help({
+				text: 'Return the strand view to its default zoom, scrolled to the top of the active region.',
+			})}
 		>
 			<Shrink />
+		</Button>
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			title={strandCtx.selected.ends.size > 0 ? 'Fit to selection' : 'Fit to all'}
+			onclick={fitView}
+			{@attach help({
+				title: 'Fit',
+				text: 'Bring the selection into view, zooming out only if it does not fit. With nothing selected, zoom out to show every helix.',
+			})}
+		>
+			<Scan />
 		</Button>
 	</ButtonGroup.Root>
 
@@ -185,7 +237,7 @@
 					<Tooltip.Trigger>
 						<Badge
 							class={`my-auto h-5 min-w-5 rounded-full px-1 font-mono tabular-nums
-            ${part.isAllScaffoldSequenceLocked ? 'bg-lime-800 hover:bg-lime-500 dark:bg-lime-700 dark:hover:bg-lime-500' : 'bg-red-800 hover:bg-red-500 dark:bg-red-700 dark:hover:bg-red-500'}
+            ${SCAFFOLD_BADGE_CLASS[scaffoldState]}
             transition-all duration-200 hover:cursor-pointer hover:shadow-lg
             `}
 							onclick={() => {
@@ -193,16 +245,18 @@
 							}}
 							{@attach help({
 								title: 'Scaffold sequence indicator',
-								text: 'Green when every scaffold sequence is applied and current, red when it needs re-applying. Click to highlight the scaffold.',
+								text: 'Green when every scaffold sequence is applied and current, red when it needs re-applying, grey when no oligo is marked as scaffold. Click to highlight the scaffold.',
 								doc: 'editing-tools',
 							})}>S</Badge
 						>
 					</Tooltip.Trigger>
 					<Tooltip.Content>
-						<p>Re-apply your scaffold sequence if this is red!</p>
+						<p>{SCAFFOLD_TOOLTIP[scaffoldState]}</p>
 					</Tooltip.Content>
 				</Tooltip.Root>
 			</Tooltip.Provider>
+
+			<DesignIssuesMenu />
 
 			<!-- Highlight / Hide / Remove Actions -->
 			<ButtonGroup.Root class="flex-none overflow-hidden">
@@ -215,7 +269,7 @@
 								size="icon-sm"
 								title="Highlight strands"
 								{@attach help({
-									text: 'Emphasize strands by category (scaffold, circular, modified, too long or too short) and turn sequence-mismatch warnings on or off.',
+									text: 'Emphasize strands by category (scaffold, circular, modified, longer or shorter than a length you set) and turn sequence-mismatch warnings on or off.',
 									doc: 'selection',
 								})}
 							>
@@ -227,14 +281,46 @@
 						<DropdownMenu.Group>
 							<DropdownMenu.Label>Highlight</DropdownMenu.Label>
 							<DropdownMenu.Separator />
-							{#each Object.keys(strandCtx.highlightContext) as type (type)}
-								<DropdownMenu.CheckboxItem
-									value={type}
-									bind:checked={strandCtx.highlightContext[type as CanHighlight]}
-									closeOnSelect={false}
-								>
-									{highlightLabel(type as CanHighlight)}
-								</DropdownMenu.CheckboxItem>
+							{#each Object.keys(strandCtx.highlightContext) as CanHighlight[] as type (type)}
+								{@const limit = LENGTH_LIMIT_OF[type]}
+								{#if limit}
+									<!-- The input sits beside the item, not in it, so clicking it doesn't toggle. -->
+									<div class="relative">
+										<DropdownMenu.CheckboxItem
+											value={type}
+											bind:checked={strandCtx.highlightContext[type]}
+											closeOnSelect={false}
+										>
+											{highlightLabel(type)}
+										</DropdownMenu.CheckboxItem>
+										<div
+											class="absolute top-1/2 right-8 flex -translate-y-1/2 items-center gap-1 text-xs text-muted-foreground"
+										>
+											<Input
+												type="number"
+												class="h-6 w-16 px-1.5 text-xs"
+												aria-label={`${highlightLabel(type)} (nt)`}
+												min={MIN_OLIGO_LENGTH_LIMIT}
+												max={MAX_OLIGO_LENGTH_LIMIT}
+												step="1"
+												value={strandCtx.oligoLengthLimits[limit]}
+												oninput={(e) => setLengthLimit(type, limit, e.currentTarget.value)}
+												onchange={(e) =>
+													(e.currentTarget.value = String(strandCtx.oligoLengthLimits[limit]))}
+												onkeydown={keepKeyInInput}
+											/>
+											nt
+										</div>
+									</div>
+								{:else}
+									<DropdownMenu.CheckboxItem
+										value={type}
+										bind:checked={strandCtx.highlightContext[type]}
+										closeOnSelect={false}
+									>
+										{highlightLabel(type)}
+									</DropdownMenu.CheckboxItem>
+								{/if}
 							{/each}
 						</DropdownMenu.Group>
 						<DropdownMenu.Group>
@@ -262,7 +348,7 @@
 								size="icon-sm"
 								title="Hide strands"
 								{@attach help({
-									text: 'Hide crossovers, connections or sequence letters in the strand view.',
+									text: 'Hide all crossovers, only unconstrained crossovers, or sequence letters in the strand view. Hidden crossovers leave small marks naming where each one goes.',
 								})}
 							>
 								<EyeOff />
@@ -300,6 +386,22 @@
 					<Diameter />
 				</Button>
 				<Button
+					variant={ctx.showStickyEndsPanel ? 'default' : 'outline'}
+					size="icon-sm"
+					title="Sticky Ends"
+					aria-label="Sticky Ends"
+					onclick={() => {
+						ctx.showStickyEndsPanel = !ctx.showStickyEndsPanel;
+						if (ctx.showStickyEndsPanel) strandCtx.highlightContext.sticky_end_matches = true;
+					}}
+					{@attach help({
+						text: 'Find single-stranded stretches whose sequences can bind each other, here or in other Parts, and show each match in its own colour.',
+						doc: 'assemblies',
+					})}
+				>
+					<Magnet />
+				</Button>
+				<Button
 					variant={strandCtx.showBlocks ? 'default' : 'outline'}
 					size="icon-sm"
 					title={strandCtx.showBlocks ? 'Hide RBS blocks' : 'Show RBS blocks'}
@@ -319,7 +421,12 @@
 					title="Export as PNG"
 					disabled={!stage}
 					onclick={() =>
-						stage && exportStageAsPng(stage, `${ctx.currentDoc.name}_route`, exportImagePixelScale)}
+						stage &&
+						exportStageAsPng(
+							stage,
+							exportBaseName(ctx.currentDoc.name, '_route'),
+							exportImagePixelScale
+						)}
 					{@attach help({ text: 'Download the strand view as a PNG image.' })}
 				>
 					<span class="text-[10px] leading-none font-semibold">PNG</span>
@@ -328,7 +435,8 @@
 					variant="outline"
 					size="icon-sm"
 					title="Export as SVG (with sequences)"
-					onclick={() => downloadStrandViewSvg(part, `${ctx.currentDoc.name}_route.svg`)}
+					onclick={() =>
+						downloadStrandViewSvg(part, exportBaseName(ctx.currentDoc.name, '_route.svg'))}
 					{@attach help({ text: 'Download the strand view as an SVG, including sequences.' })}
 				>
 					<span class="text-[10px] leading-none font-semibold">SVG</span>
@@ -425,48 +533,45 @@
 					<Layers2 />
 				</Button>
 			</ButtonGroup.Root>
-		</div>
-
-		<Separator.Root orientation="vertical" class="h-5 shrink-0 self-center" />
-
-		<!-- Virtual Helix Length Controls — operates on the ACTIVE region -->
-		<div class="flex shrink-0 items-center gap-1">
-			<span class="px-1 text-[9px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
-				Length{activeRegion ? ` — ${activeRegion.name}` : ''}
-			</span>
+			<!-- Helix length of the ACTIVE region -->
 			<ButtonGroup.Root class="overflow-hidden">
 				<Button
 					variant="outline"
-					size="xs"
-					title="Trim unused length"
+					size="icon-sm"
+					title={`Trim unused length${regionSuffix}`}
 					disabled={isReadOnly || !activeRegion}
 					onclick={reduceUnusedVhLength}
 					{@attach help({
+						title: `Trim helix length${regionSuffix}`,
 						text: 'Shorten every helix of the active region to the smallest length that still fits its strands, in lattice steps.',
 					})}
 				>
-					<ArrowLeftFromLine size={12} />
+					<ArrowLeftFromLine />
 				</Button>
 				<Input
-					class="h-6 w-12 px-1 text-xs"
+					class="h-7 w-12 px-1 text-xs"
 					disabled={isReadOnly || !activeRegion}
 					bind:value={increaseLengthBy}
 					type="number"
 					min={0}
 					step={activeRegion?.step ?? 21}
 					placeholder="# bps"
+					title={`Base pairs to add${regionSuffix}`}
 					{@attach help({
-						title: 'Base pairs to add',
+						title: `Base pairs to add${regionSuffix}`,
 						text: 'Steps by the lattice step: 21 bp for honeycomb, 32 bp for square.',
 					})}
 				/>
 				<Button
 					variant="outline"
-					size="xs"
-					title="Extend region length"
+					size="icon-sm"
+					title={`Extend region length${regionSuffix}`}
 					disabled={isReadOnly || !activeRegion}
 					onclick={() => increaseActiveRegionLengthBy(increaseLengthBy)}
-					{@attach help({ text: 'Add that many base pairs to every helix of the active region.' })}
+					{@attach help({
+						title: `Extend helix length${regionSuffix}`,
+						text: 'Add that many base pairs to every helix of the active region.',
+					})}
 				>
 					<ArrowRightFromLine />
 				</Button>

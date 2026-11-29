@@ -2,10 +2,12 @@
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { LoaderCircle } from '@lucide/svelte';
-	import { toast } from 'svelte-sonner';
+	import { notify } from '$lib/notifications/notify.svelte';
 	import { getEditorDocumentSession } from '../context/EditorDocumentSession.svelte';
 	import { githubExplorerStateStore } from '$lib/services/storage';
 	import type { FileNode } from './types';
+	import { validateDesignName } from '$lib/model/io/designFileName';
+	import LocalOnlyLinksNotice from '../Assembly/LocalOnlyLinksNotice.svelte';
 
 	interface Props {
 		open: boolean;
@@ -68,11 +70,25 @@
 		if (!repoCtx) return;
 
 		const path = chosenFolder ? `${chosenFolder}/${fileName}` : fileName;
+		const invalid = validateDesignName(session.currentDoc.name);
+		if (invalid) {
+			error = `Rename the design first. ${invalid}`;
+			return;
+		}
 		const previousBinding = session.captureGitHubBindingSnapshot();
 		publishing = true;
 		error = '';
 
 		try {
+			const ownEntry = githubExplorerStateStore
+				.getLocalOnlyEntries(repoCtx.owner, repoCtx.repo)
+				.find((e) => e.docId === session.currentDoc.id);
+			const clash = await session.findRepoPathClash(path, ownEntry?.path);
+			if (clash) {
+				error = `"${clash.split('/').pop()}" already exists in this folder. Pick another folder or rename the design.`;
+				return;
+			}
+
 			// Register GitHub metadata so commitCurrentDocToGitHub knows where to push (sha: '' = new file)
 			session.bindCurrentDocumentToGitHubFile({
 				path,
@@ -83,7 +99,7 @@
 			});
 
 			await session.commitCurrentDocToGitHub(commitMessage.trim() || `Add ${fileName}`);
-			toast.success(`Published "${fileName}"`, { description: path });
+			notify.success(`Published "${fileName}"`, { history: true, description: path });
 			onPublished(path);
 			open = false;
 		} catch (e) {
@@ -148,6 +164,8 @@
 					}}
 				/>
 			</div>
+
+			<LocalOnlyLinksNotice />
 
 			{#if error}
 				<p class="text-xs text-red-500">{error}</p>

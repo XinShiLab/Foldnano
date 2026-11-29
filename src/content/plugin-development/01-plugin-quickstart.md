@@ -17,7 +17,7 @@ Every file/URL-delivered plugin is a single zip bundle with `fplugin.json` and `
 **`my_plugin/plugin.py`**
 
 ```python
-from foldnano.plugin import PluginContext
+from foldnano import PluginContext
 
 def run(ctx: PluginContext) -> None:
     ctx.log("Hello from my plugin")
@@ -28,7 +28,7 @@ def run(ctx: PluginContext) -> None:
 
 ```json
 {
-	"schemaVersion": 1,
+	"schemaVersion": 2,
 	"id": "my-plugin",
 	"name": "My Plugin",
 	"version": "1.0.0",
@@ -37,6 +37,8 @@ def run(ctx: PluginContext) -> None:
 	"description": "One-line description shown in the plugin panel."
 }
 ```
+
+`foldnano` gives you `ctx` and read-only access to the design. To edit a design you also import from `foldnano.edit`; see [which package to import](/docs/plugin-development/runtime-model#which-package-to-import).
 
 The manifest inside the zip doesn't need `entrypointUrl`. The installer already knows `plugin.py` is in the zip.
 
@@ -56,7 +58,7 @@ Share the `.zip` file itself, for example by email, a lab file share, or a relea
 ## What Happens When It Runs
 
 1. Foldnano reads the manifest.
-2. The plugin runtime loads the Python entrypoint in a [Pyodide](https://pyodide.org/en/0.29.4/index.html) worker (CPython in WebAssembly; see [Runtime Model](/docs/plugin-development/runtime-model) for what does and doesn't work there).
+2. The plugin runtime loads the Python entrypoint in a [Pyodide](https://pyodide.org/en/314.0.7/index.html) worker (CPython in WebAssembly; see [Runtime Model](/docs/plugin-development/runtime-model) for what does and doesn't work there).
 3. Foldnano passes the active design to Python in the format declared by the manifest.
 4. The plugin logs messages, writes artifacts, returns structured results, or returns a design mutation.
 5. If the plugin is mutating, the user chooses whether to apply the result.

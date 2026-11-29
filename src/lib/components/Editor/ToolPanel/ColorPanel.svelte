@@ -3,11 +3,22 @@
 	import { generateOKLCHPalette } from '../../../model/colorGenerator';
 	import { RefreshCw } from '@lucide/svelte';
 	import ColorPicker from 'svelte-awesome-color-picker';
+	import * as Separator from '$lib/components/ui/separator/index.js';
 
 	import { draggable, droppable, type DragDropState } from '@thisux/sveltednd';
 
 	let editorViewContext = getEditorViewContext();
 	let colorContext = $derived(editorViewContext.strandViewContext.colorContext);
+	// Matches PaintTool: a click paints every oligo owning a selected end.
+	let selectedOligoCount = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set
+		const ids = new Set<string>();
+		for (const end of editorViewContext.strandViewContext.selected.ends) {
+			const id = end.segment.oligo?.id;
+			if (id) ids.add(id);
+		}
+		return ids.size;
+	});
 	let randomColors = $state(generateOKLCHPalette(20));
 	const GRID_SIZE = 20;
 
@@ -35,11 +46,11 @@
 </script>
 
 {#snippet color(colorString: string)}
-	<div class="w-6 rounded-sm bg-transparent p-0.5">
+	<div class="rounded-sm bg-transparent p-0.5">
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<!-- svelte-ignore a11y_click_events_have_key_events -->
 		<div
-			class="flex h-5 w-5 flex-none cursor-pointer rounded-sm"
+			class="aspect-square w-full cursor-pointer rounded-sm"
 			style="background-color: {colorString};"
 			title={colorString}
 			onclick={() => setCurrentColor(colorString)}
@@ -48,9 +59,9 @@
 	</div>
 {/snippet}
 {#snippet selectedColor(colorString: string)}
-	<div class="w-6 rounded-sm bg-muted p-0.5">
+	<div class="rounded-sm bg-muted p-0.5">
 		<div
-			class="flex h-5 w-5 flex-none cursor-pointer rounded-sm"
+			class="aspect-square w-full cursor-pointer rounded-sm"
 			style="background-color: {colorString};"
 			title={colorString}
 			use:draggable={{ container: 'color', dragData: colorString }}
@@ -58,25 +69,25 @@
 	</div>
 {/snippet}
 {#snippet placeholder()}
-	<div class="w-6 rounded-sm p-0.5">
-		<div class="ph flex h-5 w-5 flex-none rounded-sm border border-dashed border-border"></div>
+	<div class="rounded-sm p-0.5">
+		<div class="ph aspect-square w-full rounded-sm border border-dashed border-border"></div>
 	</div>
 {/snippet}
 
 {#snippet placeholderActive()}
 	<div class="rounded-sm p-0.5">
-		<div class="flex h-5 w-5 flex-none rounded-sm border border-dashed border-sky-300"></div>
+		<div class="aspect-square w-full rounded-sm border border-dashed border-sky-300"></div>
 	</div>
 {/snippet}
 
 <div class="space-y-1">
 	<p class="font-medium">Active:</p>
-	{@render selectedColor(colorContext.currentColor)}
+	<div class="w-6">{@render selectedColor(colorContext.currentColor)}</div>
 </div>
 <div class="space-y-1">
 	<p class="font-medium">Saved colors (drop here to save):</p>
 	<div
-		class="grid w-fit grid-cols-10 gap-1"
+		class="grid grid-cols-10 gap-0.5"
 		use:droppable={{
 			container: 'savedColor',
 			callbacks: {
@@ -116,7 +127,7 @@
 			<RefreshCw size={12} class="cursor-pointer" />
 		</button>
 	</div>
-	<div class="grid w-fit grid-cols-10 gap-1">
+	<div class="grid grid-cols-10 gap-0.5">
 		{#each randomColors as colorCand, _i (_i)}
 			{#if colorCand === colorContext.currentColor}
 				{@render selectedColor(colorCand)}
@@ -127,6 +138,7 @@
 	</div>
 </div>
 
+<!-- The picker is --picker-width + 54px wide; 176px leaves room for a scrollbar in the w-70 panel. -->
 <div class="cp-wrapper px-0 pt-2">
 	<ColorPicker
 		bind:hex={colorContext.currentColor}
@@ -135,9 +147,22 @@
 		isTextInput={false}
 		--input-size="0px"
 		--picker-height="100px"
-		--picker-width="200px"
+		--picker-width="176px"
 	/>
 </div>
+
+<Separator.Root class="mt-3" />
+<p class="pt-2 text-xs text-muted-foreground">
+	{#if selectedOligoCount > 0}
+		<span class="font-medium text-foreground"
+			>{selectedOligoCount} oligo{selectedOligoCount === 1 ? '' : 's'} selected.</span
+		>
+		Click anywhere in the strand view to paint them all.
+	{:else}
+		Click an oligo to paint it. To paint several, select them first (<kbd>v</kbd>), then switch back
+		here (<kbd>p</kbd>).
+	{/if}
+</p>
 
 <style>
 	.cp-wrapper {

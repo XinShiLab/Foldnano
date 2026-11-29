@@ -1,4 +1,5 @@
-import { MAX_WHEEL_BYTES, readResponseCapped } from './sizeLimits';
+import { checkCadnanoProfile, type CadnanoProfileIssue } from '$lib/model/checks/cadnano';
+import { MAX_PLUGIN_ZIP_BYTES, MAX_WHEEL_BYTES, formatMb, readResponseCapped } from './sizeLimits';
 import type { PluginRegistry } from './PluginRegistry.svelte';
 import { classifyManifest, isSameOriginUrl } from './manifestValidation';
 import { classifyEnv, STANDARD_ENV_EXTRAS } from './envClassification';
@@ -8,19 +9,34 @@ import { PyodideWorkerBridge, RunTimeoutError } from './worker/bridge';
 import { buildSandboxCsp, SandboxedWorker } from './worker/sandboxHost';
 import { connectSourcesFor } from './networkPolicy';
 import { CadnanoJSON } from '$lib/model/io/cadnanoJSON';
-import type FoldnanoDocument from '$lib/model/document.svelte';
-import type { HistoryStack } from '$lib/commands/history.svelte';
+import FoldnanoDocument from '$lib/model/document.svelte';
+import type { Part } from '$lib/model/Part';
+import { HistoryStack } from '$lib/commands/history.svelte';
+import { StorageManager } from '$lib/services/storage/StorageManager';
 import { applyResult } from './ResultApplicator';
 import type { MutationOp } from './opDispatch';
 import { LatticedDesignRegion, type DesignRegion } from '$lib/model/Part/DesignRegion';
 import { foldnanoIndexedDb } from '$lib/services/storage/indexeddb/FoldnanoIndexedDb';
 import type { IndexedDbPluginFilesRecord } from '$lib/services/storage/indexedDbTypes';
 import { reportError } from '$lib/errorReporting';
+import { notify } from '$lib/notifications/notify.svelte';
 import { PluginApplyError, PluginValidationError } from './plugin-result-errors';
 import { validateResultShape as validateCadnanoResultShape } from './result-format-validation-cadnano-json';
 import { validateResultShape as validateFoldnanoResultShape } from './result-format-validation-foldnano-json';
 import { verifyDesign, type DesignVerificationInput } from './design-verification';
+import { buildPluginZip } from './ownedPlugins';
 import type { PartJSON } from './result-replacement-operations';
+import type { LinkedFolderRead } from './linkedPluginFolder';
+import { zipWithFile } from './agentRuns';
+
+/** Shown the cadnano export issues of a cadnano_json plugin's input; resolves whether to run. */
+export type CadnanoInputReviewer = (
+	pluginName: string,
+	issues: readonly CadnanoProfileIssue[]
+) => Promise<boolean>;
+
+/** Reads a linked plugin's folder (dev mode), asking for access when needed. */
+export type LinkedFolderReader = (plugin: PythonPlugin) => Promise<LinkedFolderRead>;
 
 export const RUN_FAILED_WITHOUT_MESSAGE =
 	'The plugin run failed without an error message. See the traceback and log below.';
@@ -31,6 +47,8 @@ type PartSnapshot = { oligos: unknown[] } & Record<string, unknown>;
 export type PendingApply = {
 	pluginId: string;
 	docId: string;
+	/** The Part the plugin ran on (the active Part at run time); Apply writes back to it. */
+	partId: string;
 	partFingerprint: string | null;
 	manifest: PluginManifest;
 	/** Present for replacePart* / replaceRegion* strategies; null for replayMutationLog* */
@@ -42,6 +60,26 @@ export type PendingApply = {
 	activeRegionId: string | null;
 	resultToken: string;
 };
+
+/** How a run ended, for callers that must know (agent runs); a failed run still throws. */
+export type RunOutcome =
+	| {
+			kind: 'completed';
+			/** The result this run left waiting for Apply; null when it left none. */
+			resultToken: string | null;
+			/** Linked plugins: the exact zip that ran. */
+			zip: Uint8Array | null;
+			activeRegionId: string | null;
+	  }
+	/** The result failed validation; the plugin shows the error. */
+	| { kind: 'invalid-result'; message: string }
+	| { kind: 'cancelled'; reason: 'stopped' | 'input-review-declined' | 'dev-mode-off' };
+
+/** What `confirmApply` did. `none`: no pending result (with that token) for the plugin. */
+export type ApplyOutcome = 'applied' | 'none' | 'not-owner' | 'stale' | 'failed';
+
+/** What finally became of a pending result; reported once per result token. */
+export type PendingResolution = 'applied' | 'discarded' | 'superseded' | 'stale' | 'failed';
 
 /**
  * What activating a plugin would do to the currently resident custom-slot
@@ -78,20 +116,71 @@ export class PluginCoordinator {
 		bridge: PyodideWorkerBridge;
 		envOwner: { pluginId: string; version: string; csp: string };
 	} | null = null;
+	/** Dev mode: the worker of the active linked plugin, rebuilt whenever its environment changes. */
+	private devSlot: {
+		bridge: PyodideWorkerBridge;
+		envOwner: { pluginId: string; envFingerprint: string; csp: string };
+	} | null = null;
 	private getDoc: (() => FoldnanoDocument) | undefined;
 	private getHistory: (() => HistoryStack) | undefined;
 	private getActiveRegion: (() => DesignRegion | null) | undefined;
+	private getActivePart: (() => Part | null) | undefined;
 	/** False while another tab owns the document; see setEditGate. */
 	private canEditDoc: () => boolean = () => true;
+	/** Asks whether to run a cadnano_json plugin on input the export can't write faithfully. */
+	private reviewCadnanoInput: CadnanoInputReviewer | undefined;
+
+	#pendingApply: PendingApply | null = $state(null);
+	/** Why the next clear of `pendingApply` happens; any other clear is a discard. */
+	#nextResolution: PendingResolution | null = null;
+	#onPendingResolved: ((resultToken: string, resolution: PendingResolution) => void) | undefined;
 
 	/** Result awaiting user confirmation before being applied to the model. */
-	pendingApply: PendingApply | null = $state(null);
+	get pendingApply(): PendingApply | null {
+		return this.#pendingApply;
+	}
+
+	set pendingApply(next: PendingApply | null) {
+		const previous = this.#pendingApply;
+		const resolution = this.#nextResolution;
+		this.#nextResolution = null;
+		this.#pendingApply = next;
+		if (previous && previous.resultToken !== next?.resultToken) {
+			this.#onPendingResolved?.(
+				previous.resultToken,
+				resolution ?? (next ? 'superseded' : 'discarded')
+			);
+		}
+	}
+
+	/** Told once whenever a pending result is applied, discarded or replaced (agent run records). */
+	setPendingResolvedListener(
+		listener: (resultToken: string, resolution: PendingResolution) => void
+	): void {
+		this.#onPendingResolved = listener;
+	}
+
+	#clearPending(resolution: PendingResolution): void {
+		this.#nextResolution = resolution;
+		this.pendingApply = null;
+	}
 
 	/** Plugins whose worker was deliberately terminated (user stop or custom-slot
 	 *  eviction) — lets catch blocks distinguish that from a genuine error.
 	 *  Non-reactive bookkeeping; the UI never reads it. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	private _stoppedPluginIds = new Set<string>();
+
+	private readLinkedFolder: LinkedFolderReader | undefined;
+	/** Environment each linked plugin was activated with (`envFingerprint`). */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive bookkeeping
+	private _linkedEnvFingerprints = new Map<string, string>();
+	/** Linked plugins whose folder is being read for a run, so a double click can't start two. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive bookkeeping
+	private _linkedRunReads = new Set<string>();
+	/** Bumped when dev mode drops the dev worker; a linked activation or run that sees it change
+	 *  while awaiting its folder read is cancelled. */
+	private _devEpoch = 0;
 
 	private _nextResultToken = 0;
 	private _mintResultToken(): string {
@@ -116,8 +205,41 @@ export class PluginCoordinator {
 	 * Gate applying results on document ownership (the editor passes `isTabOwner`). Runs stay
 	 * allowed: they don't touch the design, and read-only tabs may still use analysis plugins.
 	 */
+	setCadnanoInputReviewer(review: CadnanoInputReviewer): void {
+		this.reviewCadnanoInput = review;
+	}
+
+	/** Which Part a run reads and its result is applied to; without one, the first Part. */
+	setActivePartGetter(getActivePart: () => Part | null): void {
+		this.getActivePart = getActivePart;
+	}
+
+	#activePart(doc: FoldnanoDocument): Part | null {
+		const active = this.getActivePart?.();
+		if (active && doc.parts.includes(active)) return active;
+		// eslint-disable-next-line no-restricted-syntax -- documented fallback when no editor is attached
+		return doc.parts[0] ?? null;
+	}
+
 	setEditGate(canEdit: () => boolean): void {
 		this.canEditDoc = canEdit;
+	}
+
+	/** Wires plugin dev mode: how linked plugins' folders are read. */
+	setLinkedFolderReader(reader: LinkedFolderReader): void {
+		this.readLinkedFolder = reader;
+	}
+
+	private async readLinked(plugin: PythonPlugin): Promise<LinkedFolderRead> {
+		if (!this.readLinkedFolder) throw new Error('Plugin dev mode is not available here.');
+		const read = await this.readLinkedFolder(plugin);
+		if (read.manifest.id !== plugin.manifest.id) {
+			throw new Error(
+				`The folder now declares the id "${read.manifest.id}" instead of "${plugin.manifest.id}". ` +
+					'Unlink it and link the folder again to use the new id.'
+			);
+		}
+		return read;
 	}
 
 	/** The sandbox CSP a plugin runs under: its declared network plus PyPI if needed. */
@@ -154,12 +276,25 @@ export class PluginCoordinator {
 	 * Custom tier: claims the single slot; the caller must have evicted any
 	 * previous owner via evictCustomSlotFor() first.
 	 */
+	private getStandardBridge(): PyodideWorkerBridge {
+		// Standard tier is network-free by construction (see classifyEnv).
+		this.standardBridge ??= this.makeBridge(buildSandboxCsp([]));
+		return this.standardBridge;
+	}
+
+	/**
+	 * Pyodide distribution packages that provide `code`'s imports: the `requirements` an owned
+	 * plugin is packaged with, so it loads what the script loaded under Script Lab.
+	 */
+	async resolveScriptRequirements(code: string): Promise<string[]> {
+		const bridge = this.getStandardBridge();
+		await bridge.initRuntime();
+		return bridge.resolveImports(`resolve-imports:${this._mintResultToken()}`, code);
+	}
+
 	private ensureBridgeFor(plugin: PythonPlugin): PyodideWorkerBridge {
-		if (classifyEnv(plugin.manifest) === 'standard') {
-			// Standard tier is network-free by construction (see classifyEnv).
-			this.standardBridge ??= this.makeBridge(buildSandboxCsp([]));
-			return this.standardBridge;
-		}
+		if (plugin.origin === 'linked') return this.ensureDevBridgeFor(plugin);
+		if (classifyEnv(plugin.manifest) === 'standard') return this.getStandardBridge();
 		if (this.customSlot && this.customSlot.envOwner.pluginId !== plugin.manifest.id) {
 			throw new Error(
 				`The custom plugin environment is in use by "${this.customSlot.envOwner.pluginId}" — ` +
@@ -174,6 +309,95 @@ export class PluginCoordinator {
 			this.customSlot.envOwner = envOwner;
 		}
 		return this.customSlot.bridge;
+	}
+
+	/** The dev slot for a linked plugin; the caller evicted any other owner (evictDevSlotFor). */
+	private ensureDevBridgeFor(plugin: PythonPlugin): PyodideWorkerBridge {
+		if (this.devSlot && this.devSlot.envOwner.pluginId !== plugin.manifest.id) {
+			throw new Error(
+				`The dev environment is in use by "${this.devSlot.envOwner.pluginId}". ` +
+					`Activate "${plugin.manifest.name}" to take it over.`
+			);
+		}
+		const csp = this.sandboxCspFor(plugin);
+		const envOwner = {
+			pluginId: plugin.manifest.id,
+			envFingerprint: this._linkedEnvFingerprints.get(plugin.manifest.id) ?? '',
+			csp,
+		};
+		if (!this.devSlot) this.devSlot = { bridge: this.makeBridge(csp), envOwner };
+		else this.devSlot.envOwner = envOwner;
+		return this.devSlot.bridge;
+	}
+
+	/** True when the dev slot already runs `plugin` with exactly this environment. */
+	private ownsDevSlot(plugin: PythonPlugin, envFingerprint: string): boolean {
+		const owner = this.devSlot?.envOwner;
+		return (
+			owner !== undefined &&
+			owner.pluginId === plugin.manifest.id &&
+			owner.envFingerprint === envFingerprint &&
+			owner.csp === this.sandboxCspFor(plugin)
+		);
+	}
+
+	/**
+	 * Free the dev slot for `plugin` unless it already holds `plugin`'s environment. Unlike the
+	 * custom slot, any change of requirements, network or bundled wheels rebuilds the worker:
+	 * packages can't be uninstalled from a live Pyodide and the CSP is fixed at worker start.
+	 */
+	private evictDevSlotFor(plugin: PythonPlugin, envFingerprint: string): void {
+		const slot = this.devSlot;
+		if (!slot || this.ownsDevSlot(plugin, envFingerprint)) return;
+		this.devSlot = null;
+		const ownerId = slot.envOwner.pluginId;
+		if (ownerId !== plugin.manifest.id) this.resetEvictedOwner(ownerId);
+		slot.bridge.terminate();
+	}
+
+	/** An evicted slot owner goes back to 'registered'; a run or activation in flight is a stop. */
+	private resetEvictedOwner(ownerId: string): void {
+		const owner = this.registry.get(ownerId);
+		if (owner && (owner.status === 'running' || owner.status === 'activating')) {
+			this._stoppedPluginIds.add(ownerId);
+		}
+		if (this.pendingApply?.pluginId === ownerId) this.pendingApply = null;
+		if (
+			owner &&
+			(owner.status === 'active' || owner.status === 'activating' || owner.status === 'running')
+		) {
+			owner.status = 'registered';
+			owner.errorMessage = null;
+			owner.errorTraceback = null;
+		}
+	}
+
+	/**
+	 * Rebuild a linked plugin's dev environment from scratch (fresh worker, requirements
+	 * reinstalled), e.g. after module-level state got stuck.
+	 */
+	async restartLinkedEnvironment(pluginId: string): Promise<void> {
+		const plugin = this.registry.get(pluginId);
+		if (plugin?.origin !== 'linked') throw new Error(`"${pluginId}" is not a linked plugin.`);
+		const busy = this.isPluginBusyOrPending(pluginId);
+		if (busy.busy) throw new Error(`Cannot restart "${plugin.manifest.name}": ${busy.reason}.`);
+		const slot = this.devSlot;
+		if (slot?.envOwner.pluginId === pluginId) {
+			this.devSlot = null;
+			slot.bridge.terminate();
+		}
+		plugin.status = 'registered';
+		await this.activate(pluginId);
+	}
+
+	/** Dev mode turned off: drop the dev worker; its owner needs activating again. */
+	releaseLinkedEnvironment(): void {
+		this._devEpoch++;
+		const slot = this.devSlot;
+		if (!slot) return;
+		this.devSlot = null;
+		this.resetEvictedOwner(slot.envOwner.pluginId);
+		slot.bridge.terminate();
 	}
 
 	/**
@@ -193,11 +417,20 @@ export class PluginCoordinator {
 			requiresConfirmation: false,
 		};
 		const plugin = this.registry.get(pluginId);
-		if (!plugin || classifyEnv(plugin.manifest) === 'standard') return none;
-		const slot = this.customSlot;
-		if (!slot) return none;
-		if (this.ownsCustomSlot(plugin)) return none;
-		const owner = this.registry.get(slot.envOwner.pluginId);
+		if (!plugin) return none;
+		let ownerId: string;
+		if (plugin.origin === 'linked') {
+			// Activation rebuilds a changed environment of the same plugin silently.
+			if (!this.devSlot || this.devSlot.envOwner.pluginId === pluginId) return none;
+			ownerId = this.devSlot.envOwner.pluginId;
+		} else {
+			if (classifyEnv(plugin.manifest) === 'standard') return none;
+			const slot = this.customSlot;
+			if (!slot) return none;
+			if (this.ownsCustomSlot(plugin)) return none;
+			ownerId = slot.envOwner.pluginId;
+		}
+		const owner = this.registry.get(ownerId);
 		if (!owner) return none;
 		const ownerResident =
 			owner.status === 'active' || owner.status === 'activating' || owner.status === 'running';
@@ -237,22 +470,9 @@ export class PluginCoordinator {
 		const slot = this.customSlot;
 		if (!slot) return;
 		if (this.ownsCustomSlot(plugin)) return;
-		const ownerId = slot.envOwner.pluginId;
-		const owner = this.registry.get(ownerId);
-		if (owner && (owner.status === 'running' || owner.status === 'activating')) {
-			this._stoppedPluginIds.add(ownerId);
-		}
-		if (this.pendingApply?.pluginId === ownerId) this.pendingApply = null;
 		this.customSlot = null;
+		this.resetEvictedOwner(slot.envOwner.pluginId);
 		slot.bridge.terminate();
-		if (
-			owner &&
-			(owner.status === 'active' || owner.status === 'activating' || owner.status === 'running')
-		) {
-			owner.status = 'registered';
-			owner.errorMessage = null;
-			owner.errorTraceback = null;
-		}
 	}
 
 	/**
@@ -269,6 +489,11 @@ export class PluginCoordinator {
 	 * A missing/mismatched record means the plugin must be re-installed.
 	 */
 	async activate(pluginId: string): Promise<void> {
+		return this.activateWith(pluginId);
+	}
+
+	/** `activate`, optionally from a linked folder read the caller already made (one snapshot). */
+	private async activateWith(pluginId: string, linkedRead?: LinkedFolderRead): Promise<void> {
 		if (this.registry.hasReservation(pluginId)) {
 			throw new Error(
 				`Cannot activate plugin "${pluginId}": plugin installation or replacement is currently in progress.`
@@ -280,19 +505,37 @@ export class PluginCoordinator {
 		// Custom tier: free the single custom worker slot before any status
 		// change. The UI is responsible for confirming destructive evictions
 		// first (getActivationImpact).
-		if (classifyEnv(plugin.manifest) === 'custom') this.evictCustomSlotFor(plugin);
+		if (plugin.origin !== 'linked' && classifyEnv(plugin.manifest) === 'custom')
+			this.evictCustomSlotFor(plugin);
 
 		plugin.status = 'activating';
 		plugin.errorMessage = null;
 
+		const linked = plugin.origin === 'linked';
+		const devEpoch = this._devEpoch;
+		const devReleased = () => linked && this._devEpoch !== devEpoch;
+		let claimedDevSlot = false;
 		try {
 			// Load cached file assets once. The record is valid only when its
-			// manifestVersion matches the current manifest.
+			// manifestVersion matches the current manifest. A linked plugin's files come
+			// fresh from its folder instead and are never cached.
 			let filesRecord: IndexedDbPluginFilesRecord | null = null;
-			try {
-				filesRecord = await foldnanoIndexedDb.loadPluginFiles(pluginId);
-			} catch {
-				// Cache read failure is non-fatal — treat as a miss.
+			let linkedEnv: string | null = null;
+			if (linked) {
+				const read = linkedRead ?? (await this.readLinked(plugin));
+				if (devReleased()) throw new Error('Plugin dev mode was turned off.');
+				if (!linkedRead) this.registry.refreshLinked(read.manifest, read.files);
+				filesRecord = read.files;
+				linkedEnv = read.envFingerprint;
+				this.evictDevSlotFor(plugin, linkedEnv);
+				// Recorded again only once the environment is installed, so a failed install is rebuilt.
+				this._linkedEnvFingerprints.delete(pluginId);
+			} else {
+				try {
+					filesRecord = await foldnanoIndexedDb.loadPluginFiles(pluginId);
+				} catch {
+					// Cache read failure is non-fatal — treat as a miss.
+				}
 			}
 			const cacheHit = filesRecord?.manifestVersion === plugin.manifest.version;
 
@@ -330,6 +573,7 @@ export class PluginCoordinator {
 
 			// Step 2: ensure the tier's Pyodide worker is running (no-op if ready)
 			const bridge = this.ensureBridgeFor(plugin);
+			claimedDevSlot = linked;
 			await bridge.initRuntime();
 
 			// Step 3: resolve requirements — separate micropip packages from wheels.
@@ -383,23 +627,41 @@ export class PluginCoordinator {
 					}
 				}
 
-				if (cacheNeedsWrite) {
+				if (cacheNeedsWrite && !linked) {
 					foldnanoIndexedDb
 						.savePluginFiles(updatedRecord)
 						.catch((e) => console.warn('[PluginCoordinator] Failed to cache plugin files:', e));
 				}
 
+				// A stop or dev mode going off during the wheel fetches terminated this bridge, and
+				// installing would spawn a fresh worker on it that nothing owns or terminates.
+				if (devReleased()) throw new Error('Plugin dev mode was turned off.');
+				if (this._stoppedPluginIds.has(pluginId)) throw new Error('Activation was stopped.');
 				await bridge.installPlugin(pluginId, micropipPackages, preloadedWheels);
-			} else if (cacheNeedsWrite) {
+			} else if (cacheNeedsWrite && !linked) {
 				// No requirements but entrypoint was freshly fetched — save cache.
 				foldnanoIndexedDb
 					.savePluginFiles(updatedRecord)
 					.catch((e) => console.warn('[PluginCoordinator] Failed to cache plugin files:', e));
 			}
 
+			if (devReleased()) throw new Error('Plugin dev mode was turned off.');
+			if (linked && linkedEnv !== null) {
+				this._linkedEnvFingerprints.set(pluginId, linkedEnv);
+				if (this.devSlot) this.devSlot.envOwner.envFingerprint = linkedEnv;
+			}
 			this._stoppedPluginIds.delete(pluginId);
 			plugin.status = 'active';
 		} catch (e) {
+			// A half-built dev environment is never reused: Pyodide can't uninstall what got in.
+			if (claimedDevSlot) this.dropDevSlotOf(pluginId);
+			if (devReleased()) {
+				// Dev mode went off mid-activation; it already set the status (deactivated).
+				this._stoppedPluginIds.delete(pluginId);
+				if (plugin.status === 'activating') plugin.status = 'registered';
+				plugin.errorMessage = null;
+				return;
+			}
 			if (this._stoppedPluginIds.delete(pluginId)) {
 				// Worker was deliberately terminated mid-activation (custom-slot
 				// eviction or stop) — not an error; the plugin is back to square one.
@@ -407,12 +669,24 @@ export class PluginCoordinator {
 				plugin.errorMessage = null;
 				return;
 			}
+			// Without resolved code, Reset leaves the plugin needing Activate instead of reporting
+			// it ready over an environment that never finished installing.
+			plugin.resolvedCode = null;
+			plugin.resolvedZipData = undefined;
 			// Preserve 'needs-reinstall' (set above for legacy/missing-file cases);
 			// everything else is a genuine activation error.
 			if (plugin.status !== 'needs-reinstall') plugin.status = 'error';
 			plugin.errorMessage = e instanceof Error ? e.message : String(e);
 			throw e;
 		}
+	}
+
+	/** Terminate the dev worker if `pluginId` holds it. */
+	private dropDevSlotOf(pluginId: string): void {
+		const slot = this.devSlot;
+		if (slot?.envOwner.pluginId !== pluginId) return;
+		this.devSlot = null;
+		slot.bridge.terminate();
 	}
 
 	/**
@@ -426,7 +700,7 @@ export class PluginCoordinator {
 	 * @param pluginId  ID of the plugin to run.
 	 */
 	async run(pluginId: string): Promise<void> {
-		return this.runWithOptions(pluginId);
+		await this.runWithOptions(pluginId);
 	}
 
 	async runWithOptions(
@@ -434,8 +708,12 @@ export class PluginCoordinator {
 		options?: {
 			params?: Record<string, unknown>;
 			sidePanelInput?: PluginSidePanelInput | null;
+			/** Owned plugins only: run this plugin.py instead of the saved one, as the plugin. */
+			draftCode?: string;
+			/** Linked plugins only (agent runs): load this folder file instead of plugin.py. */
+			entrypoint?: { path: string; code: Uint8Array };
 		}
-	): Promise<void> {
+	): Promise<RunOutcome> {
 		if (this.registry.hasReservation(pluginId)) {
 			throw new Error(
 				`Cannot run plugin "${pluginId}": plugin installation or replacement is currently in progress.`
@@ -456,10 +734,51 @@ export class PluginCoordinator {
 			throw new Error(`Plugin has no resolved code`);
 		if (entrypointFromEditor !== null && entrypointFromEditor.trim() === '')
 			throw new Error('The script editor is empty. Write a run(ctx) function before running.');
+		const draftCode = options?.draftCode ?? null;
+		if (draftCode !== null && !plugin.authoring)
+			throw new Error(
+				`"${plugin.manifest.name}" was not made in this browser, so it has no draft.`
+			);
+		if (draftCode !== null && draftCode.trim() === '')
+			throw new Error('The plugin editor is empty. Write a run(ctx) function before running.');
+		const entrypoint = options?.entrypoint ?? null;
+		if (entrypoint !== null && plugin.origin !== 'linked')
+			throw new Error(`"${plugin.manifest.name}" is not linked, so it can't run a folder script.`);
 		if (this.pendingApply && this.pendingApply.pluginId !== pluginId) {
 			throw new Error(
 				`"${plugin.manifest.name}" cannot run while "${this.pendingApply.pluginId}" has an unapplied result. Apply or discard it first.`
 			);
+		}
+		let linkedZip: Uint8Array | null = null;
+		if (plugin.origin === 'linked') {
+			if (this._linkedRunReads.has(pluginId)) {
+				throw new Error(`"${plugin.manifest.name}" is already starting.`);
+			}
+			this._linkedRunReads.add(pluginId);
+			const devEpoch = this._devEpoch;
+			try {
+				const read = await this.readLinked(plugin);
+				// Dev mode was turned off while the folder was read: nothing runs.
+				if (this._devEpoch !== devEpoch) return { kind: 'cancelled', reason: 'dev-mode-off' };
+				this.registry.refreshLinked(read.manifest, read.files);
+				// A changed environment, or a dev worker that died (stop, timeout), is rebuilt here,
+				// from this same read so the zip that runs matches the manifest it was built for.
+				if (!this.ownsDevSlot(plugin, read.envFingerprint)) {
+					await this.activateWith(pluginId, read);
+					if (this._devEpoch !== devEpoch) return { kind: 'cancelled', reason: 'dev-mode-off' };
+				}
+				// The script may sit in a folder plugin zips leave out (agent-scripts/).
+				linkedZip = entrypoint ? zipWithFile(read.zip, entrypoint.path, entrypoint.code) : read.zip;
+				if (linkedZip.byteLength > MAX_PLUGIN_ZIP_BYTES) {
+					throw new Error(
+						`The plugin with "${entrypoint?.path}" adds up to more than ${formatMb(MAX_PLUGIN_ZIP_BYTES)}.`
+					);
+				}
+			} finally {
+				this._linkedRunReads.delete(pluginId);
+			}
+			if (plugin.status !== 'active')
+				throw new Error(`Plugin is not active (status=${plugin.status})`);
 		}
 		const bridge = this.ensureBridgeFor(plugin);
 
@@ -467,15 +786,34 @@ export class PluginCoordinator {
 		// first region is created, and throwing after status = 'running' would
 		// strand the plugin in that state with nothing visible to the user.
 		const doc = this.getDoc?.();
-		const part = doc && doc.parts.length > 0 ? doc.parts[0] : null;
+		const part = doc ? this.#activePart(doc) : null;
 		if (!part) {
 			throw new Error(
 				`"${plugin.manifest.name}" requires an open design. Create or open a design first.`
 			);
 		}
 
+		// Before any status change, so a cancelled review leaves the plugin as it was.
+		if (plugin.manifest.format === 'cadnano_json' && this.reviewCadnanoInput) {
+			const activeRegion = this.getActiveRegion?.() ?? null;
+			if (activeRegion instanceof LatticedDesignRegion) {
+				const writesBack = plugin.manifest.applyStrategy.startsWith('replaceRegion');
+				// A read-only plugin only sees a lossy copy; one that writes back would make the loss permanent.
+				const issues = checkCadnanoProfile(part, activeRegion).filter(
+					(issue) => issue.severity === 'error' || (writesBack && issue.severity === 'warning')
+				);
+				if (issues.length > 0 && !(await this.reviewCadnanoInput(plugin.manifest.name, issues))) {
+					return { kind: 'cancelled', reason: 'input-review-declined' };
+				}
+			}
+		}
+
 		// Reproducibility stamp: which runtime + env tier produced this run.
-		const envStamp = `[env] pyodide-${PYODIDE_VERSION} · ${classifyEnv(plugin.manifest)}`;
+		const tier = classifyEnv(plugin.manifest);
+		const envStamp =
+			plugin.origin === 'linked'
+				? `[env] pyodide-${PYODIDE_VERSION} · dev (would run as: ${tier})`
+				: `[env] pyodide-${PYODIDE_VERSION} · ${tier}`;
 
 		plugin.status = 'running';
 		plugin.logs = [envStamp];
@@ -500,6 +838,8 @@ export class PluginCoordinator {
 			>;
 		}
 
+		let resultToken: string | null = null;
+
 		// Use pluginId as requestId so the onLog callback can route streamed log
 		// lines to the correct plugin via registry.get(requestId). This is safe
 		// because the worker run queue serializes executions for each plugin.
@@ -521,20 +861,28 @@ export class PluginCoordinator {
 					cadnanoJsonIn = JSON.stringify(regionJson);
 				} else if (
 					plugin.manifest.format === 'foldnano_json' ||
-					plugin.manifest.format === 'foldnano_mini'
+					plugin.manifest.format === 'foldnano_edit'
 				) {
 					foldnanoJsonIn = preRunSnapshotJson ?? undefined;
 					// Forward the active region (if any) so region-scoped foldnano_json /
-					// foldnano_mini plugins can read ctx.active_region_id. Unlike
+					// foldnano_edit plugins can read ctx.active_region_id. Unlike
 					// cadnano_json, an active region is not required.
 					activeRegionId = this.getActiveRegion?.()?.id ?? null;
 				}
 			}
+			// A draft runs as the plugin (same manifest, zip path and builtins); its code is also
+			// scanned for imports, standing in for requirements the draft may have added.
 			const result = await bridge.runPlugin({
 				requestId,
-				pluginCode: pluginCodeForRun ?? undefined,
-				pluginZipData: plugin.resolvedZipData,
+				pluginCode: draftCode ?? pluginCodeForRun ?? undefined,
+				pluginZipData:
+					draftCode !== null
+						? (buildPluginZip(plugin.manifest, draftCode, plugin.iconSvg).buffer as ArrayBuffer)
+						: linkedZip !== null
+							? (linkedZip.slice().buffer as ArrayBuffer)
+							: plugin.resolvedZipData,
 				pluginLabel: plugin.manifest.name,
+				entrypointPath: entrypoint?.path,
 				format: plugin.manifest.format,
 				cadnanoJsonIn,
 				foldnanoJsonIn,
@@ -546,7 +894,7 @@ export class PluginCoordinator {
 					? JSON.stringify(options.sidePanelInput)
 					: undefined,
 				activeRegionId,
-				loadImports: entrypointFromEditor !== null,
+				loadImports: entrypointFromEditor !== null || draftCode !== null,
 			});
 
 			plugin.logs = [envStamp, ...result.logs];
@@ -576,6 +924,7 @@ export class PluginCoordinator {
 						this.pendingApply = {
 							pluginId: pluginId,
 							docId: doc.id,
+							partId: part.id,
 							partFingerprint: snapshot ? JSON.stringify(snapshot) : null,
 							manifest: plugin.manifest,
 							primaryArtifact: null,
@@ -583,7 +932,7 @@ export class PluginCoordinator {
 							preRunFoldnanoSnapshot: snapshot,
 							summary: buildApplySummary(plugin.manifest, null, mutationLog, snapshot),
 							activeRegionId,
-							resultToken: this._mintResultToken(),
+							resultToken: (resultToken = this._mintResultToken()),
 						};
 					}
 				} else {
@@ -620,7 +969,7 @@ export class PluginCoordinator {
 							plugin.errorMessage = err.message;
 							plugin.errorTraceback = null;
 							reportError(err.toSafeReportable(), err.errorLogContext, { notify: false });
-							return;
+							return { kind: 'invalid-result', message: err.message };
 						}
 						throw err;
 					}
@@ -629,6 +978,7 @@ export class PluginCoordinator {
 					this.pendingApply = {
 						pluginId: pluginId,
 						docId: doc.id,
+						partId: part.id,
 						partFingerprint: snapshot ? JSON.stringify(snapshot) : null,
 						manifest: plugin.manifest,
 						primaryArtifact: validatedArtifact,
@@ -636,25 +986,28 @@ export class PluginCoordinator {
 						preRunFoldnanoSnapshot: snapshot,
 						summary: buildApplySummary(plugin.manifest, validatedArtifact, null, snapshot),
 						activeRegionId,
-						resultToken: this._mintResultToken(),
+						resultToken: (resultToken = this._mintResultToken()),
 					};
 				}
 			}
+			return { kind: 'completed', resultToken, zip: linkedZip, activeRegionId };
 		} catch (e) {
 			if (this._stoppedPluginIds.delete(pluginId)) {
 				// Deliberate worker termination (user stop or custom-slot eviction).
 				// Bridge-mates were already reset by the initiator (stopPlugin /
 				// evictCustomSlotFor) — only this plugin's state is handled here.
-				plugin.status = 'registered';
+				// A linked plugin stopped because dev mode went off stays deactivated.
+				const devModeOff = plugin.origin === 'linked' && !plugin.enabled;
+				plugin.status = devModeOff ? 'deactivated' : 'registered';
 				plugin.errorMessage = null;
 				plugin.errorTraceback = null;
 				if (this.pendingApply?.pluginId === pluginId) this.pendingApply = null;
 				// Auto-reactivate plugins with no requirements (e.g. ScriptLab) so
 				// the user can run again without a manual "Activate" click
-				if ((plugin.manifest.requirements?.length ?? 0) === 0) {
+				if (!devModeOff && (plugin.manifest.requirements?.length ?? 0) === 0) {
 					this.activate(pluginId).catch(() => {});
 				}
-				return;
+				return { kind: 'cancelled', reason: 'stopped' };
 			}
 
 			if (e instanceof RunTimeoutError) {
@@ -667,12 +1020,15 @@ export class PluginCoordinator {
 			}
 
 			plugin.status = 'error';
+			const folderPaths = (text: string) =>
+				plugin.linked ? linkedFolderPaths(text, plugin.linked.folderName) : text;
 			plugin.errorMessage =
-				(e instanceof Error ? e.message : String(e)) || RUN_FAILED_WITHOUT_MESSAGE;
-			const pythonTraceback =
+				folderPaths(e instanceof Error ? e.message : String(e)) || RUN_FAILED_WITHOUT_MESSAGE;
+			const rawTraceback =
 				e instanceof Error && 'traceback' in e
 					? (e as Error & { traceback: string }).traceback
 					: null;
+			const pythonTraceback = rawTraceback ? folderPaths(rawTraceback) : rawTraceback;
 			// No Python traceback means the failure was outside the plugin's Python: show where.
 			plugin.errorTraceback = pythonTraceback || (e instanceof Error ? (e.stack ?? null) : null);
 			console.error(`[PluginCoordinator] run of "${pluginId}" failed:`, e);
@@ -687,65 +1043,115 @@ export class PluginCoordinator {
 	}
 
 	/**
-	 * Confirm applying the pending result for a plugin.
-	 * Calls applyResult() and clears pendingApply.
+	 * Confirm applying the pending result for a plugin (only the one with `resultToken`, when
+	 * given). Calls applyResult() and clears pendingApply; says what happened.
 	 */
-	confirmApply(pluginId: string): void {
-		if (this.pendingApply?.pluginId !== pluginId) return;
+	confirmApply(pluginId: string, resultToken?: string): ApplyOutcome {
+		const pending = this.pendingApply;
+		if (pending?.pluginId !== pluginId) return 'none';
+		if (resultToken !== undefined && pending.resultToken !== resultToken) return 'none';
 		// Another tab owns the document: keep the result so it can be applied after taking back
 		// control (the stale check below discards it if the reloaded design differs).
-		if (!this.canEditDoc()) return;
+		if (!this.canEditDoc()) return 'not-owner';
 		const doc = this.getDoc?.();
 		if (!doc) {
-			this.pendingApply = null;
-			return;
+			this.#clearPending('stale');
+			return 'stale';
 		}
-		const currentFingerprint = doc.parts.length > 0 ? JSON.stringify(doc.parts[0].toJSON()) : null;
-		if (
-			doc.id !== this.pendingApply.docId ||
-			currentFingerprint !== this.pendingApply.partFingerprint
-		) {
+		if (this.#isStale(pending, doc)) {
 			// Document or active part changed since the plugin ran — discard rather than
 			// replay a stale result onto newer local edits.
-			this.pendingApply = null;
-			return;
+			this.#clearPending('stale');
+			return 'stale';
 		}
 		const { manifest, primaryArtifact, mutationLog, preRunFoldnanoSnapshot, activeRegionId } =
-			this.pendingApply;
+			pending;
 
 		const historyStack = this.getHistory?.();
-		if (doc && historyStack) {
-			try {
-				applyResult({
-					manifest,
-					primaryArtifact,
-					mutationLog,
-					preRunFoldnanoSnapshot: preRunFoldnanoSnapshot as Parameters<
-						typeof applyResult
-					>[0]['preRunFoldnanoSnapshot'],
-					doc,
-					partIndex: 0,
-					historyStack,
-					activeRegionId,
-				});
-			} catch (err) {
-				this.pendingApply = null;
-				const applyError = new PluginApplyError(
-					err instanceof Error ? err.message : String(err),
-					pluginId,
-					'apply-failed'
-				);
-				const plugin = this.registry.get(pluginId);
-				if (plugin) {
-					plugin.status = 'error';
-					plugin.errorMessage = applyError.message;
-					plugin.errorTraceback = null;
-				}
-				reportError(applyError.toSafeReportable(), applyError.errorLogContext, { notify: false });
-				return;
-			}
+		if (!historyStack) {
+			this.#clearPending('failed');
+			return 'failed';
 		}
-		this.pendingApply = null;
+		const partIndex = doc.parts.findIndex((p) => p.id === pending.partId);
+		const mismatchesBefore = doc.parts[partIndex]?.countMismatchedBasePairs() ?? 0;
+		try {
+			applyResult({
+				manifest,
+				primaryArtifact,
+				mutationLog,
+				preRunFoldnanoSnapshot: preRunFoldnanoSnapshot as Parameters<
+					typeof applyResult
+				>[0]['preRunFoldnanoSnapshot'],
+				doc,
+				partIndex,
+				historyStack,
+				activeRegionId,
+			});
+		} catch (err) {
+			this.#clearPending('failed');
+			const applyError = new PluginApplyError(
+				err instanceof Error ? err.message : String(err),
+				pluginId,
+				'apply-failed'
+			);
+			const plugin = this.registry.get(pluginId);
+			if (plugin) {
+				plugin.status = 'error';
+				plugin.errorMessage = applyError.message;
+				plugin.errorTraceback = null;
+			}
+			reportError(applyError.toSafeReportable(), applyError.errorLogContext, { notify: false });
+			return 'failed';
+		}
+		this.#clearPending('applied');
+		warnNewMismatches(
+			manifest.name,
+			mismatchesBefore,
+			// Re-read: a replace strategy swaps the Part object at this index.
+			doc.parts[partIndex]?.countMismatchedBasePairs() ?? 0
+		);
+		return 'applied';
+	}
+
+	#isStale(pending: PendingApply, doc: FoldnanoDocument): boolean {
+		if (doc.id !== pending.docId) return true;
+		const part = doc.parts.find((p) => p.id === pending.partId);
+		if (!part) return true;
+		return JSON.stringify(part.toJSON()) !== pending.partFingerprint;
+	}
+
+	/**
+	 * Applies the pending result (only the one with `resultToken`) to a scratch copy of the design,
+	 * the way Apply would, and returns the copy's part. The design, its history and the pending
+	 * result are untouched. 'stale' when the design changed since the run; throws when applying
+	 * fails.
+	 */
+	previewPendingResult(pluginId: string, resultToken: string): Part | 'none' | 'stale' {
+		const pending = this.pendingApply;
+		if (pending?.pluginId !== pluginId || pending.resultToken !== resultToken) return 'none';
+		const doc = this.getDoc?.();
+		if (!doc || this.#isStale(pending, doc)) return 'stale';
+		const scratch = FoldnanoDocument.fromJSON(doc.snapshot());
+		const partIndex = scratch.parts.findIndex((p) => p.id === pending.partId);
+		const history = new HistoryStack(scratch, new StorageManager('memory'));
+		history.setAutoSaveConfig({ enabled: false });
+		try {
+			applyResult({
+				manifest: pending.manifest,
+				primaryArtifact: pending.primaryArtifact,
+				mutationLog: pending.mutationLog,
+				preRunFoldnanoSnapshot: pending.preRunFoldnanoSnapshot as Parameters<
+					typeof applyResult
+				>[0]['preRunFoldnanoSnapshot'],
+				doc: scratch,
+				partIndex,
+				historyStack: history,
+				activeRegionId: pending.activeRegionId,
+			});
+		} finally {
+			history.destroy();
+		}
+		return scratch.parts[partIndex];
 	}
 
 	/**
@@ -770,8 +1176,12 @@ export class PluginCoordinator {
 	stopPlugin(pluginId: string): void {
 		const plugin = this.registry.get(pluginId);
 		if (!plugin || plugin.status !== 'running') return;
-		const tier = classifyEnv(plugin.manifest);
-		if (!(tier === 'standard' ? this.standardBridge : this.customSlot?.bridge)) return;
+		if (plugin.origin === 'linked') {
+			if (!this.devSlot) return;
+		} else {
+			const tier = classifyEnv(plugin.manifest);
+			if (!(tier === 'standard' ? this.standardBridge : this.customSlot?.bridge)) return;
+		}
 		this._stoppedPluginIds.add(pluginId);
 		this.terminateTierOf(plugin);
 	}
@@ -783,6 +1193,12 @@ export class PluginCoordinator {
 	 */
 	private terminateTierOf(plugin: PythonPlugin): void {
 		const pluginId = plugin.manifest.id;
+		if (plugin.origin === 'linked') {
+			const slot = this.devSlot;
+			this.devSlot = null;
+			slot?.bridge.terminate();
+			return;
+		}
 		const tier = classifyEnv(plugin.manifest);
 		const bridge = tier === 'standard' ? this.standardBridge : this.customSlot?.bridge;
 		if (!bridge) return;
@@ -850,6 +1266,30 @@ export class PluginCoordinator {
 	}
 
 	/**
+	 * Remove an installed or linked plugin. Refuses while it runs, activates or holds an
+	 * unapplied result (that result would block every other run with no card left to discard
+	 * it), and frees a custom or dev worker slot the plugin owns alone.
+	 */
+	remove(pluginId: string): boolean {
+		const plugin = this.registry.get(pluginId);
+		if (!plugin || plugin.origin === 'builtin') return false;
+		const busy = this.isPluginBusyOrPending(pluginId);
+		if (busy.busy) {
+			throw new Error(`Cannot remove "${plugin.manifest.name}": ${busy.reason ?? 'it is busy'}.`);
+		}
+		const removed = this.registry.remove(pluginId);
+		if (this.customSlot?.envOwner.pluginId === pluginId) {
+			this.customSlot.bridge.terminate();
+			this.customSlot = null;
+		}
+		if (this.devSlot?.envOwner.pluginId === pluginId) {
+			this.devSlot.bridge.terminate();
+			this.devSlot = null;
+		}
+		return removed;
+	}
+
+	/**
 	 * Update a plugin's mutable runtime state (e.g. status, logs).
 	 * Used internally and by tests.
 	 */
@@ -865,10 +1305,13 @@ export class PluginCoordinator {
 	terminate(): void {
 		const standard = this.standardBridge;
 		const custom = this.customSlot?.bridge;
+		const dev = this.devSlot?.bridge;
 		this.standardBridge = null;
 		this.customSlot = null;
+		this.devSlot = null;
 		standard?.terminate();
 		custom?.terminate();
+		dev?.terminate();
 	}
 
 	persistEditorCode(pluginId: string, code: string): Promise<void> {
@@ -880,9 +1323,26 @@ export class PluginCoordinator {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** The worker extracts the zip to /plugin_run/; name the author's folder instead. */
+export function linkedFolderPaths(text: string, folderName: string): string {
+	return text.replaceAll('/plugin_run/', `${folderName}/`);
+}
+
 // ---------------------------------------------------------------------------
 // Summary builder
 // ---------------------------------------------------------------------------
+
+/** Plugins write sequences without filling the opposite strand, so say when that left pairs unmatched. */
+function warnNewMismatches(pluginName: string, before: number, after: number): void {
+	const added = after - before;
+	if (added <= 0) return;
+	notify.warning(
+		`${added} base pair${added === 1 ? " doesn't" : "s don't"} match the opposite strand`,
+		{
+			description: `After applying "${pluginName}". They are marked in red in the strand view.`,
+		}
+	);
+}
 
 function buildApplySummary(
 	manifest: PluginManifest,

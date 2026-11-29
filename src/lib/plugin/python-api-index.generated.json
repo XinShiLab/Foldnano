@@ -1,0 +1,3118 @@
+{
+	"modules": {
+		"foldnano": [
+			"BACKBONE_RISE_NM",
+			"PluginContext",
+			"PartData",
+			"parse_cadnano_json",
+			"parse_foldnano_json",
+			"VirtualHelixProxy",
+			"OligoProxy",
+			"OligoSegmentProxy",
+			"RegionProxy",
+			"LatticedRegionProxy",
+			"FreeformRegionProxy",
+			"WireframeRegionProxy",
+			"ReferenceGeometry",
+			"ReferenceMesh",
+			"PlaneProxy"
+		],
+		"foldnano.region": [
+			"BACKBONE_RISE_NM",
+			"RegionProxy",
+			"LatticedRegionProxy",
+			"FreeformRegionProxy",
+			"WireframeRegionProxy",
+			"ReferenceGeometry",
+			"ReferenceMesh"
+		],
+		"foldnano.plugin": [
+			"PluginContext"
+		],
+		"foldnano.io": [
+			"PartData",
+			"parse_cadnano_json",
+			"parse_foldnano_json"
+		],
+		"foldnano.vh": [
+			"VirtualHelixProxy"
+		],
+		"foldnano.oligo": [
+			"OligoProxy",
+			"OligoSegmentProxy"
+		],
+		"foldnano.plane": [
+			"PlaneProxy"
+		],
+		"foldnano.edit": [
+			"load_part",
+			"MutablePart",
+			"MutablePlane",
+			"MutableRegion",
+			"LatticedRegion",
+			"FreeformRegion",
+			"WireframeRegion",
+			"MutableVirtualHelix",
+			"MutableStrandSet",
+			"MutableOligo",
+			"MutableSegment",
+			"MutableSegmentEnd",
+			"MutableSlot",
+			"MirrorOligo",
+			"OligoView",
+			"SegmentView",
+			"SegmentEndView",
+			"SlotView",
+			"MutableRepeatGroup",
+			"RepeatInstance",
+			"MirrorInfo",
+			"MIRROR_EDIT_ERROR",
+			"SegmentSpec",
+			"CrossoverSite",
+			"Check",
+			"InvalidOperationError",
+			"MutationLog",
+			"KNOWN_OPS",
+			"Transport",
+			"OfflineTransport"
+		],
+		"foldnano.edit.loader": [
+			"load_part"
+		],
+		"foldnano.edit.part": [
+			"MutablePart",
+			"SegmentSpec"
+		],
+		"foldnano.edit.plane": [
+			"MutablePlane"
+		],
+		"foldnano.edit.region": [
+			"MutableRegion",
+			"LatticedRegion",
+			"FreeformRegion",
+			"WireframeRegion"
+		],
+		"foldnano.edit.vh": [
+			"MutableVirtualHelix",
+			"MutableStrandSet"
+		],
+		"foldnano.edit.oligo": [
+			"MutableOligo",
+			"MutableSegment",
+			"MutableSegmentEnd",
+			"MutableSlot",
+			"MirrorOligo",
+			"OligoView",
+			"SegmentView",
+			"SegmentEndView",
+			"SlotView"
+		],
+		"foldnano.edit.repeat_group": [
+			"MutableRepeatGroup",
+			"RepeatInstance",
+			"MirrorInfo"
+		],
+		"foldnano.edit.repeat": [
+			"MIRROR_EDIT_ERROR"
+		],
+		"foldnano.edit.lattice": [
+			"CrossoverSite"
+		],
+		"foldnano.edit.checks": [
+			"Check",
+			"InvalidOperationError"
+		],
+		"foldnano.edit.mutations": [
+			"MutationLog",
+			"KNOWN_OPS"
+		],
+		"foldnano.edit.transport": [
+			"Transport",
+			"OfflineTransport"
+		]
+	},
+	"functions": {
+		"parse_cadnano_json": {
+			"module": "foldnano",
+			"signature": "(json_str: str)",
+			"returns": "dict[str, Any]",
+			"doc": "Parse a cadnano JSON string into a Python dict."
+		},
+		"parse_foldnano_json": {
+			"module": "foldnano",
+			"signature": "(json_str: str, active_region_id: Optional[str]=None)",
+			"returns": "PartData",
+			"doc": "Parse a foldnano_json string (Part.toJSON() output) into a PartData object."
+		},
+		"load_part": {
+			"module": "foldnano.edit",
+			"signature": "(json_str: str, active_region_id: str | None=None)",
+			"returns": "MutablePart",
+			"doc": "Parse a foldnano_json string and return a mutable view onto it."
+		}
+	},
+	"classes": {
+		"PluginContext": {
+			"module": "foldnano",
+			"doc": "Holds all I/O for a single plugin run.",
+			"members": [
+				{
+					"name": "primary_artifact",
+					"kind": "attribute",
+					"type": "str | None"
+				},
+				{
+					"name": "artifacts",
+					"kind": "attribute",
+					"type": "dict[str, Union[str, bytes]]"
+				},
+				{
+					"name": "plugin_result",
+					"kind": "attribute",
+					"type": "dict | None"
+				},
+				{
+					"name": "logs",
+					"kind": "attribute",
+					"type": "list[str]"
+				},
+				{
+					"name": "mutation_log",
+					"kind": "attribute",
+					"type": "list[dict] | None"
+				},
+				{
+					"name": "get_part_as_cadnano_json",
+					"kind": "method",
+					"signature": "(part_index: int=0)",
+					"returns": "str",
+					"doc": "Return the active part as a cadnano JSON string."
+				},
+				{
+					"name": "set_result_cadnano_json",
+					"kind": "method",
+					"signature": "(json_str: str)",
+					"returns": "None",
+					"doc": "Store the plugin's output as a cadnano JSON string."
+				},
+				{
+					"name": "get_part_as_foldnano_json",
+					"kind": "method",
+					"signature": "(part_index: int=0)",
+					"returns": "str",
+					"doc": "Return the active part as a Foldnano JSON string (Part.toJSON() format)."
+				},
+				{
+					"name": "set_result_foldnano_json",
+					"kind": "method",
+					"signature": "(json_str: str)",
+					"returns": "None",
+					"doc": "Store the plugin's output as a Foldnano JSON string (Part.toJSON() format)."
+				},
+				{
+					"name": "set_result_mutation_log",
+					"kind": "method",
+					"signature": "(log: list[dict[str, Any]])",
+					"returns": "None",
+					"doc": "Store a foldnano_edit mutation log to be replayed against the host's canonical ``Part`` under one undo step (apply strategy ``replayMutationLog`` / ``replayMutationLogInRegion``)."
+				},
+				{
+					"name": "log",
+					"kind": "method",
+					"signature": "(msg: str)",
+					"returns": "None",
+					"doc": "Append a message to the plugin's log."
+				},
+				{
+					"name": "write_artifact",
+					"kind": "method",
+					"signature": "(name: str, data: Union[str, bytes])",
+					"returns": "None",
+					"doc": "Store a named artifact (e.g. a CSV report, a PDB file)."
+				},
+				{
+					"name": "set_result",
+					"kind": "method",
+					"signature": "(data: dict[str, Any])",
+					"returns": "None",
+					"doc": "Store a structured result dict that will be displayed in the plugin output panel."
+				},
+				{
+					"name": "format",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "params",
+					"kind": "property",
+					"type": "dict[str, Any]",
+					"doc": "All parameter values passed from the UI."
+				},
+				{
+					"name": "get_param",
+					"kind": "method",
+					"signature": "(key: str, default: Any=None)",
+					"returns": "Any",
+					"doc": "Return a single parameter value, or *default* if not set."
+				},
+				{
+					"name": "side_panel_type",
+					"kind": "property",
+					"type": "str | None",
+					"doc": "Type of host-rendered side panel used for this run, if any."
+				},
+				{
+					"name": "get_side_panel_code",
+					"kind": "method",
+					"signature": "(default: str='')",
+					"returns": "str",
+					"doc": "Return the side panel code-editor contents, or *default* if absent."
+				},
+				{
+					"name": "active_region_id",
+					"kind": "property",
+					"type": "str | None",
+					"doc": "ID of the DesignRegion the host considered \"active\" when this plugin was launched, or ``None``. Region-scoped plugins should respect this: scope their reads/writes to VHs whose ``region_id`` matches."
+				}
+			]
+		},
+		"PartData": {
+			"module": "foldnano",
+			"doc": "Parsed representation of a part's foldnano_json (Part.toJSON() output).",
+			"members": [
+				{
+					"name": "name",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "virtual_helices",
+					"kind": "attribute",
+					"type": "list[VirtualHelixProxy]"
+				},
+				{
+					"name": "oligos",
+					"kind": "attribute",
+					"type": "list[OligoProxy]"
+				},
+				{
+					"name": "regions",
+					"kind": "attribute",
+					"type": "list[RegionProxy]"
+				},
+				{
+					"name": "planes",
+					"kind": "attribute",
+					"type": "list[PlaneProxy]"
+				},
+				{
+					"name": "active_region_id",
+					"kind": "attribute",
+					"type": "Optional[str]"
+				},
+				{
+					"name": "lattice_type",
+					"kind": "property",
+					"type": "str",
+					"doc": "Deprecated: use ``region.kind``. Kind of the first region only."
+				},
+				{
+					"name": "max_base",
+					"kind": "property",
+					"type": "int",
+					"doc": "Deprecated: use ``region.max_base``. Length of the first region only."
+				},
+				{
+					"name": "get_vh",
+					"kind": "method",
+					"signature": "(index: int)",
+					"returns": "VirtualHelixProxy | None",
+					"doc": "Return the VirtualHelixProxy with the given VH index, or None."
+				},
+				{
+					"name": "get_oligo",
+					"kind": "method",
+					"signature": "(id: str)",
+					"returns": "OligoProxy | None",
+					"doc": "Return the OligoProxy with the given ID, or None."
+				},
+				{
+					"name": "get_region",
+					"kind": "method",
+					"signature": "(region_id: str)",
+					"returns": "RegionProxy | None",
+					"doc": "Return the RegionProxy with the given ID, or None."
+				},
+				{
+					"name": "get_plane",
+					"kind": "method",
+					"signature": "(plane_id: str)",
+					"returns": "PlaneProxy | None",
+					"doc": "Return the PlaneProxy with the given ID, or None."
+				},
+				{
+					"name": "region_for_vh",
+					"kind": "method",
+					"signature": "(vh_index: int)",
+					"returns": "RegionProxy | None",
+					"doc": "Return the region a given VH belongs to, or None if unknown."
+				},
+				{
+					"name": "vhs_in_region",
+					"kind": "method",
+					"signature": "(region_id: str)",
+					"returns": "list[VirtualHelixProxy]",
+					"doc": "Return all VHs whose ``region_id`` matches the given region."
+				},
+				{
+					"name": "oligos_in_region",
+					"kind": "method",
+					"signature": "(region_id: str)",
+					"returns": "list[OligoProxy]",
+					"doc": "Return oligos whose every segment lives in the given region."
+				},
+				{
+					"name": "active_region",
+					"kind": "property",
+					"type": "RegionProxy | None",
+					"doc": "The region the host marked active when this plugin was launched, or None."
+				}
+			]
+		},
+		"VirtualHelixProxy": {
+			"module": "foldnano",
+			"doc": "Read-only proxy for a VirtualHelix parsed from a foldnano_json document.",
+			"members": [
+				{
+					"name": "index",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "region_id",
+					"kind": "attribute",
+					"type": "Optional[str]"
+				},
+				{
+					"name": "row",
+					"kind": "attribute",
+					"type": "Optional[int]"
+				},
+				{
+					"name": "col",
+					"kind": "attribute",
+					"type": "Optional[int]"
+				},
+				{
+					"name": "length",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "strand_set_segment_ids",
+					"kind": "attribute",
+					"type": "list[list[str]]"
+				},
+				{
+					"name": "local_frame",
+					"kind": "attribute",
+					"type": "Optional[dict]"
+				},
+				{
+					"name": "list_row",
+					"kind": "attribute",
+					"type": "Optional[int]"
+				},
+				{
+					"name": "from_json",
+					"kind": "method",
+					"signature": "(vh_json: dict[str, Any])",
+					"returns": "VirtualHelixProxy"
+				},
+				{
+					"name": "roll_deg",
+					"kind": "property",
+					"type": "Optional[float]",
+					"doc": "Rotation of a freeform helix about its own axis, in degrees (-180, 180]."
+				},
+				{
+					"name": "is_freeform",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True when this VH has no lattice coordinates (freeform region VH)."
+				},
+				{
+					"name": "parity_is_even",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True when row % 2 == col % 2 (scaffold on strandSet[0])."
+				}
+			]
+		},
+		"OligoProxy": {
+			"module": "foldnano",
+			"doc": "Read-only proxy for one Oligo from a foldnano_json document.",
+			"members": [
+				{
+					"name": "id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "color",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "is_scaffold",
+					"kind": "attribute",
+					"type": "bool"
+				},
+				{
+					"name": "is_sequence_locked",
+					"kind": "attribute",
+					"type": "bool"
+				},
+				{
+					"name": "name",
+					"kind": "attribute",
+					"type": "object"
+				},
+				{
+					"name": "segments",
+					"kind": "attribute",
+					"type": "list[OligoSegmentProxy]"
+				},
+				{
+					"name": "from_json",
+					"kind": "method",
+					"signature": "(oligo_json: dict[str, Any])",
+					"returns": "OligoProxy"
+				},
+				{
+					"name": "sequence",
+					"kind": "property",
+					"type": "str",
+					"doc": "Concatenated sequence across all segments."
+				},
+				{
+					"name": "is_circular",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True when the last segment's 3' end connects back to the first segment's 5' end (circular oligo)."
+				},
+				{
+					"name": "touches_regions",
+					"kind": "method",
+					"signature": "(part: PartData)",
+					"returns": "set[str]",
+					"doc": "Return the set of region IDs this oligo's segments visit."
+				}
+			]
+		},
+		"OligoSegmentProxy": {
+			"module": "foldnano",
+			"doc": "Read-only proxy for one OligoSegment from a foldnano_json document.",
+			"members": [
+				{
+					"name": "id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "vh_index",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "five_prime_index",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "three_prime_index",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "five_prime_modification",
+					"kind": "attribute",
+					"type": "object"
+				},
+				{
+					"name": "three_prime_modification",
+					"kind": "attribute",
+					"type": "object"
+				},
+				{
+					"name": "connected_from_segment_id",
+					"kind": "attribute",
+					"type": "object"
+				},
+				{
+					"name": "connected_to_segment_id",
+					"kind": "attribute",
+					"type": "object"
+				},
+				{
+					"name": "slots",
+					"kind": "attribute",
+					"type": "list[dict]"
+				},
+				{
+					"name": "sequence",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "from_json",
+					"kind": "method",
+					"signature": "(seg_json: dict[str, Any])",
+					"returns": "OligoSegmentProxy"
+				},
+				{
+					"name": "is_free_five_prime",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True when no upstream segment connects into this 5' end."
+				},
+				{
+					"name": "is_free_three_prime",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True when this 3' end does not connect to a downstream segment."
+				},
+				{
+					"name": "length",
+					"kind": "property",
+					"type": "int",
+					"doc": "Number of base-pair positions spanned (inclusive)."
+				}
+			]
+		},
+		"RegionProxy": {
+			"module": "foldnano",
+			"doc": "Read-only proxy for a DesignRegion parsed from a foldnano_json document.",
+			"members": [
+				{
+					"name": "id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "kind",
+					"kind": "attribute",
+					"type": "RegionKind"
+				},
+				{
+					"name": "plane_id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "vh_order",
+					"kind": "attribute",
+					"type": "list[str]"
+				},
+				{
+					"name": "step",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "turns_per_step",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "sub_step_size",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "twist_offset",
+					"kind": "attribute",
+					"type": "float"
+				},
+				{
+					"name": "min_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "default_max_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "max_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "from_json",
+					"kind": "method",
+					"signature": "(region_json: dict[str, Any])",
+					"returns": "RegionProxy"
+				},
+				{
+					"name": "supports_lattice_grid",
+					"kind": "property",
+					"type": "bool"
+				}
+			]
+		},
+		"LatticedRegionProxy": {
+			"module": "foldnano",
+			"doc": "Lattice-backed region (HONEYCOMB or SQUARE).",
+			"members": [
+				{
+					"name": "supports_lattice_grid",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "kind",
+					"kind": "attribute",
+					"type": "RegionKind"
+				},
+				{
+					"name": "plane_id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "vh_order",
+					"kind": "attribute",
+					"type": "list[str]"
+				},
+				{
+					"name": "step",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "turns_per_step",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "sub_step_size",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "twist_offset",
+					"kind": "attribute",
+					"type": "float"
+				},
+				{
+					"name": "min_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "default_max_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "max_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "from_json",
+					"kind": "method",
+					"signature": "(region_json: dict[str, Any])",
+					"returns": "RegionProxy"
+				}
+			]
+		},
+		"FreeformRegionProxy": {
+			"module": "foldnano",
+			"doc": "Freeform region \u2014 VHs are placed by ``localFrame`` rather than lattice coords.",
+			"members": [
+				{
+					"name": "id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "kind",
+					"kind": "attribute",
+					"type": "RegionKind"
+				},
+				{
+					"name": "plane_id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "vh_order",
+					"kind": "attribute",
+					"type": "list[str]"
+				},
+				{
+					"name": "step",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "turns_per_step",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "sub_step_size",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "twist_offset",
+					"kind": "attribute",
+					"type": "float"
+				},
+				{
+					"name": "min_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "default_max_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "max_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "from_json",
+					"kind": "method",
+					"signature": "(region_json: dict[str, Any])",
+					"returns": "RegionProxy"
+				},
+				{
+					"name": "supports_lattice_grid",
+					"kind": "property",
+					"type": "bool"
+				}
+			]
+		},
+		"WireframeRegionProxy": {
+			"module": "foldnano",
+			"doc": "Wireframe region \u2014 a freeform region that can hold the geometry it was built from.",
+			"members": [
+				{
+					"name": "reference_geometry",
+					"kind": "attribute",
+					"type": "ReferenceGeometry | None"
+				},
+				{
+					"name": "id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "kind",
+					"kind": "attribute",
+					"type": "RegionKind"
+				},
+				{
+					"name": "plane_id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "vh_order",
+					"kind": "attribute",
+					"type": "list[str]"
+				},
+				{
+					"name": "step",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "turns_per_step",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "sub_step_size",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "twist_offset",
+					"kind": "attribute",
+					"type": "float"
+				},
+				{
+					"name": "min_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "default_max_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "max_base",
+					"kind": "attribute",
+					"type": "int"
+				},
+				{
+					"name": "from_json",
+					"kind": "method",
+					"signature": "(region_json: dict[str, Any])",
+					"returns": "RegionProxy"
+				},
+				{
+					"name": "supports_lattice_grid",
+					"kind": "property",
+					"type": "bool"
+				}
+			]
+		},
+		"ReferenceGeometry": {
+			"module": "foldnano",
+			"doc": "What a wireframe region was built from, kept with the design.",
+			"members": [
+				{
+					"name": "mesh",
+					"kind": "attribute",
+					"type": "ReferenceMesh | None"
+				},
+				{
+					"name": "unit",
+					"kind": "attribute",
+					"type": "Literal[nm]"
+				}
+			]
+		},
+		"ReferenceMesh": {
+			"module": "foldnano",
+			"doc": "A polygon mesh in nanometres: what a wireframe design was built from.",
+			"members": [
+				{
+					"name": "vertices",
+					"kind": "attribute",
+					"type": "Sequence[Sequence[float]]"
+				},
+				{
+					"name": "faces",
+					"kind": "attribute",
+					"type": "Sequence[Sequence[int]]"
+				},
+				{
+					"name": "edges",
+					"kind": "attribute",
+					"type": "Sequence[Sequence[int]]"
+				},
+				{
+					"name": "all_edges",
+					"kind": "method",
+					"signature": "()",
+					"returns": "tuple[tuple[int, int], ...]",
+					"doc": "Every distinct edge as a sorted ``(a, b)`` pair: ``edges`` plus the sides of ``faces``."
+				},
+				{
+					"name": "to_ply",
+					"kind": "method",
+					"signature": "()",
+					"returns": "str",
+					"doc": "The mesh as ASCII PLY text, in nm, for tools that read a mesh file."
+				}
+			]
+		},
+		"PlaneProxy": {
+			"module": "foldnano",
+			"doc": "Read-only proxy for a Plane parsed from a foldnano_json document.",
+			"members": [
+				{
+					"name": "id",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "attribute",
+					"type": "str"
+				},
+				{
+					"name": "origin",
+					"kind": "attribute",
+					"type": "_Vec3"
+				},
+				{
+					"name": "u",
+					"kind": "attribute",
+					"type": "_Vec3"
+				},
+				{
+					"name": "v",
+					"kind": "attribute",
+					"type": "_Vec3"
+				},
+				{
+					"name": "normal",
+					"kind": "attribute",
+					"type": "_Vec3"
+				},
+				{
+					"name": "from_json",
+					"kind": "method",
+					"signature": "(plane_json: dict[str, Any])",
+					"returns": "PlaneProxy"
+				}
+			]
+		},
+		"MutablePart": {
+			"module": "foldnano.edit",
+			"doc": "Top-level mutable view onto a foldnano_json part.",
+			"members": [
+				{
+					"name": "allocate_vh_id",
+					"kind": "method",
+					"signature": "()",
+					"returns": "str"
+				},
+				{
+					"name": "allocate_oligo_id",
+					"kind": "method",
+					"signature": "()",
+					"returns": "str"
+				},
+				{
+					"name": "allocate_segment_id",
+					"kind": "method",
+					"signature": "()",
+					"returns": "str"
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "lattice_type",
+					"kind": "property",
+					"type": "str",
+					"doc": "Deprecated: use ``region.kind``. Kind of the first region only."
+				},
+				{
+					"name": "max_base",
+					"kind": "property",
+					"type": "int",
+					"doc": "Deprecated: use ``region.max_base``. Length of the first region only."
+				},
+				{
+					"name": "active_region_id",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "active_region",
+					"kind": "property",
+					"type": "MutableRegion | None"
+				},
+				{
+					"name": "allocate_plane_id",
+					"kind": "method",
+					"signature": "()",
+					"returns": "str"
+				},
+				{
+					"name": "allocate_region_id",
+					"kind": "method",
+					"signature": "()",
+					"returns": "str"
+				},
+				{
+					"name": "regions",
+					"kind": "property",
+					"type": "list[MutableRegion]"
+				},
+				{
+					"name": "virtual_helices",
+					"kind": "property",
+					"type": "list[MutableVirtualHelix]"
+				},
+				{
+					"name": "planes",
+					"kind": "property",
+					"type": "list[MutablePlane]"
+				},
+				{
+					"name": "oligos",
+					"kind": "property",
+					"type": "list[MutableOligo | MirrorOligo]",
+					"doc": "Every oligo, including repeat groups' read-only mirror oligos. Use :attr:`real_oligos` for the ones you can edit."
+				},
+				{
+					"name": "real_oligos",
+					"kind": "property",
+					"type": "list[MutableOligo]",
+					"doc": "Every oligo except mirror oligos (the host's ``Part.realOligos``): what the oligo list and exports show."
+				},
+				{
+					"name": "repeat_groups",
+					"kind": "property",
+					"type": "list[MutableRepeatGroup]"
+				},
+				{
+					"name": "get_repeat_group",
+					"kind": "method",
+					"signature": "(group_id: str)",
+					"returns": "MutableRepeatGroup | None"
+				},
+				{
+					"name": "create_repeat_group",
+					"kind": "method",
+					"signature": "(oligos: Sequence[MutableOligo], bp_offset: int)",
+					"returns": "MutableRepeatGroup",
+					"doc": "Make ``oligos`` the originals of a new repeat group with one copy ``bp_offset`` bp along the same VHs (the editor's \"Duplicate as linked mirror copies\")."
+				},
+				{
+					"name": "can_create_repeat_group",
+					"kind": "method",
+					"signature": "(oligos: Sequence[MutableOligo], bp_offset: int)",
+					"returns": "Check",
+					"doc": "Whether :meth:`create_repeat_group` accepts this: at least one oligo, none a mirror or already in a group, and the copy placeable (no overlap, crossovers on matching lattice sites, skips/insertions paired)."
+				},
+				{
+					"name": "get_region",
+					"kind": "method",
+					"signature": "(region_id: str)",
+					"returns": "MutableRegion | None"
+				},
+				{
+					"name": "get_vh",
+					"kind": "method",
+					"signature": "(index: int)",
+					"returns": "MutableVirtualHelix | None"
+				},
+				{
+					"name": "get_oligo",
+					"kind": "method",
+					"signature": "(oligo_id: str)",
+					"returns": "MutableOligo | MirrorOligo | None"
+				},
+				{
+					"name": "potential_xover_sites",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int)",
+					"returns": "list[list[CrossoverSite]]",
+					"doc": "``[strand 0 sites, strand 1 sites]`` for one VH, as the host's ``Part.potentialXoverSites``. See :meth:`MutableVirtualHelix.potential_xover_sites`."
+				},
+				{
+					"name": "vhs_in_region",
+					"kind": "method",
+					"signature": "(region_id: str)",
+					"returns": "list[MutableVirtualHelix]"
+				},
+				{
+					"name": "oligos_in_region",
+					"kind": "method",
+					"signature": "(region_id: str)",
+					"returns": "list[MutableOligo | MirrorOligo]",
+					"doc": "Oligos whose every segment lives in ``region_id`` (cross-region oligos excluded), mirror oligos included."
+				},
+				{
+					"name": "create_segment",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, five_index: int, three_index: int, color: str='#888888', is_scaffold: bool=False, name: str | None=None)",
+					"returns": "MutableSegment",
+					"doc": "Create a new oligo containing one fresh segment."
+				},
+				{
+					"name": "connect",
+					"kind": "method",
+					"signature": "(from_segment: MutableSegment, to_segment: MutableSegment)",
+					"returns": "None",
+					"doc": "Connect ``from_segment``'s 3' end to ``to_segment``'s 5' end."
+				},
+				{
+					"name": "remove_vhs",
+					"kind": "method",
+					"signature": "(vhs: list[int | MutableVirtualHelix])",
+					"returns": "None",
+					"doc": "Remove the listed virtual helices."
+				},
+				{
+					"name": "break_oligo",
+					"kind": "method",
+					"signature": "(segment: MutableSegment, at_index: int)",
+					"returns": "MutableOligo",
+					"doc": "Break the oligo containing ``segment`` so its new 3\u2032 end is at ``at_index`` (``Part.breakOligoAt``)."
+				},
+				{
+					"name": "break_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int, bp_index: int)",
+					"returns": "MutableOligo",
+					"doc": "The break tool: break the strand at ``(vh, strand_index, bp_index)`` so its new 3\u2032 end is at ``bp_index``. Same as :meth:`break_oligo` on the segment found there."
+				},
+				{
+					"name": "can_break_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int, bp_index: int)",
+					"returns": "Check"
+				},
+				{
+					"name": "get_segment_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int, bp_index: int)",
+					"returns": "MutableSegment | None",
+					"doc": "The segment covering ``bp_index`` on one strand of ``vh``, or ``None``."
+				},
+				{
+					"name": "get_oligo_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int, bp_index: int)",
+					"returns": "MutableOligo | None",
+					"doc": "The oligo covering ``bp_index`` on one strand of ``vh`` (``Part.getOligoByVh``)."
+				},
+				{
+					"name": "get_end_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int, bp_index: int)",
+					"returns": "MutableSegmentEnd | None",
+					"doc": "The 5\u2032 or 3\u2032 end sitting at ``bp_index`` on one strand of ``vh``, free or connected."
+				},
+				{
+					"name": "connect_oligos",
+					"kind": "method",
+					"signature": "(from_oligo: MutableOligo, to_oligo: MutableOligo)",
+					"returns": "None",
+					"doc": "Join ``from_oligo``'s free 3\u2032 end to ``to_oligo``'s free 5\u2032 end (``Part.connectTwoOligos``); the same oligo twice makes it circular."
+				},
+				{
+					"name": "can_connect_oligos",
+					"kind": "method",
+					"signature": "(from_oligo: MutableOligo, to_oligo: MutableOligo)",
+					"returns": "Check"
+				},
+				{
+					"name": "create_crossover",
+					"kind": "method",
+					"signature": "(from_oligo: MutableOligo, vh: MutableVirtualHelix | int, strand_index: int, bp_index: int)",
+					"returns": "None",
+					"doc": "Join ``from_oligo``'s free 3\u2032 end to the strand at ``(vh, strand_index, bp_index)``, breaking that strand just before ``bp_index`` (``Part.createCrossover``; the editor's drag from a 3\u2032 end onto a strand)."
+				},
+				{
+					"name": "can_create_crossover",
+					"kind": "method",
+					"signature": "(from_oligo: MutableOligo, vh: MutableVirtualHelix | int, strand_index: int, bp_index: int)",
+					"returns": "Check"
+				},
+				{
+					"name": "make_crossover",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int, bp_index: int, to_vh: MutableVirtualHelix | int)",
+					"returns": "None",
+					"doc": "Cross over at a potential crossover site, like clicking one in the editor (``makeCrossoverCmd``): the strand whose 3\u2032 end leaves at the site is broken there and joined to the other strand at the same bp."
+				},
+				{
+					"name": "can_make_crossover",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int, bp_index: int, to_vh: MutableVirtualHelix | int)",
+					"returns": "Check"
+				},
+				{
+					"name": "remove_oligo",
+					"kind": "method",
+					"signature": "(oligo: MutableOligo)",
+					"returns": "None",
+					"doc": "Remove ``oligo`` and all its segments (``Part.removeOligo``)."
+				},
+				{
+					"name": "remove_segment",
+					"kind": "method",
+					"signature": "(segment: MutableSegment)",
+					"returns": "MutableOligo | None",
+					"doc": "Remove one segment from its oligo (``Part.removeSegmentFromOligo``)."
+				},
+				{
+					"name": "fill_empty_strand_set",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int, color: str='#888888')",
+					"returns": "MutableSegment",
+					"doc": "Draw one segment over the whole of an empty strand (``Part.fillEmptyStrandSet``), from the region's ``min_base`` to ``min(vh.length, max_base) - 1``, 5\u2032 \u2192 3\u2032 in the strand's direction."
+				},
+				{
+					"name": "can_fill_empty_strand_set",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int)",
+					"returns": "Check"
+				},
+				{
+					"name": "create_oligo",
+					"kind": "method",
+					"signature": "(segments: Sequence[SegmentSpec | tuple[MutableVirtualHelix | int, int, int]], color: str='#888888', name: str | None=None, is_scaffold: bool=False, circular: bool=False)",
+					"returns": "MutableOligo",
+					"doc": "Create one oligo from a path of segments listed 5\u2032 \u2192 3\u2032."
+				},
+				{
+					"name": "can_create_oligo",
+					"kind": "method",
+					"signature": "(segments: Sequence[SegmentSpec | tuple[MutableVirtualHelix | int, int, int]], circular: bool=False)",
+					"returns": "Check",
+					"doc": "Whether :meth:`create_oligo` accepts this path: every segment in its region's bounds and on free bases, no two entries overlapping, and no junction on a skip or insertion."
+				},
+				{
+					"name": "can_create_segment",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, five_index: int, three_index: int)",
+					"returns": "Check",
+					"doc": "Whether :meth:`create_segment` accepts this segment, as ``Part.createOligo`` checks it: both ends inside the VH region's ``[min_base, max_base)`` and the range free on its strand set (``5' < 3'`` \u2192 strand set 0, else 1)."
+				},
+				{
+					"name": "can_connect",
+					"kind": "method",
+					"signature": "(from_segment: MutableSegment, to_segment: MutableSegment)",
+					"returns": "Check",
+					"doc": "Whether :meth:`connect` accepts joining ``from_segment``'s 3\u2032 end to ``to_segment``'s 5\u2032 end: different segments, both ends free, and neither end on a skip or insertion."
+				},
+				{
+					"name": "can_break_oligo",
+					"kind": "method",
+					"signature": "(segment: MutableSegment, at_index: int)",
+					"returns": "Check",
+					"doc": "Whether :meth:`break_oligo` accepts this break: ``at_index`` inside the segment, and a mid-segment break not leaving a new end on a skip or insertion."
+				},
+				{
+					"name": "get_slot_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, strand_index: int, bp_index: int)",
+					"returns": "MutableSlot | None",
+					"doc": "The slot at one base of one strand (``None`` where no segment covers it)."
+				},
+				{
+					"name": "add_skip_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, bp_index: int)",
+					"returns": "None",
+					"doc": "The skip tool: skip ``bp_index`` on both strands of ``vh`` (``OligoSegment.addSkipOrInsertion(bp, -1)``)."
+				},
+				{
+					"name": "can_add_skip_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, bp_index: int)",
+					"returns": "Check"
+				},
+				{
+					"name": "add_insert_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, bp_index: int, count: int=1)",
+					"returns": "None",
+					"doc": "The insert tool: add ``count`` inserted bases at ``bp_index`` on both strands of ``vh``, keeping their bases. Calling it again adds more (``OligoSegment.addSkipOrInsertion(bp, count)``)."
+				},
+				{
+					"name": "can_add_insert_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, bp_index: int)",
+					"returns": "Check"
+				},
+				{
+					"name": "remove_skip_or_insertion_at",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, bp_index: int)",
+					"returns": "None",
+					"doc": "Remove a skip or insertion at ``bp_index``: both strands go back to one base each (``OligoSegment.removeSkipOrInsertion``). Does nothing on a plain base."
+				},
+				{
+					"name": "reorder_vh",
+					"kind": "method",
+					"signature": "(vh: MutableVirtualHelix | int, target_region_row: int)",
+					"returns": "None",
+					"doc": "Reorder ``vh`` within its region to ``target_region_row`` (0-based)."
+				},
+				{
+					"name": "set_plane_transform",
+					"kind": "method",
+					"signature": "(plane_id: str, origin: tuple[float, float, float] | list[float] | dict[str, float], u: tuple[float, float, float] | list[float] | dict[str, float], v: tuple[float, float, float] | list[float] | dict[str, float], normal: tuple[float, float, float] | list[float] | dict[str, float])",
+					"returns": "None",
+					"doc": "Update the 3D pose of the plane identified by ``plane_id``."
+				},
+				{
+					"name": "add_region",
+					"kind": "method",
+					"signature": "(kind: str, name: str, max_base: int, *, min_base: int=0, plane_origin: tuple[float, float, float]=(0.0, 0.0, 0.0), plane_u: tuple[float, float, float]=(1.0, 0.0, 0.0), plane_v: tuple[float, float, float]=(0.0, 1.0, 0.0), plane_normal: tuple[float, float, float]=(0.0, 0.0, 1.0), plane_name: str | None=None, step: int | None=None, turns_per_step: int | None=None, sub_step_size: int | None=None, twist_offset: float | None=None)",
+					"returns": "MutableRegion",
+					"doc": "Create a new region + plane and append them to the part."
+				},
+				{
+					"name": "split_region",
+					"kind": "method",
+					"signature": "(region: MutableRegion | str, split_after_vh: MutableVirtualHelix | str)",
+					"returns": "MutableRegion",
+					"doc": "Split ``region`` into two at the given VH boundary."
+				},
+				{
+					"name": "mutation_log",
+					"kind": "property",
+					"type": "list[dict[str, Any]]",
+					"doc": "The op log captured so far. JSON-serialisable."
+				},
+				{
+					"name": "to_json",
+					"kind": "method",
+					"signature": "()",
+					"returns": "dict[str, Any]",
+					"doc": "Return a deep copy of the current mirror dict."
+				},
+				{
+					"name": "to_json_string",
+					"kind": "method",
+					"signature": "()",
+					"returns": "str",
+					"doc": "Return the current mirror serialised to JSON."
+				},
+				{
+					"name": "replay_log_into_fresh_mirror",
+					"kind": "method",
+					"signature": "(json_str: str, log: list[dict[str, Any]])",
+					"returns": "dict[str, Any]",
+					"doc": "Self-consistency helper: replay a log into a fresh OfflineTransport deserialised from ``json_str``, returning the final mirror dict."
+				}
+			]
+		},
+		"MutablePlane": {
+			"module": "foldnano.edit",
+			"doc": "Read-only view of a plane dict from the mirror.",
+			"members": [
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "origin",
+					"kind": "property",
+					"type": "dict[str, float]"
+				},
+				{
+					"name": "u",
+					"kind": "property",
+					"type": "dict[str, float]"
+				},
+				{
+					"name": "v",
+					"kind": "property",
+					"type": "dict[str, float]"
+				},
+				{
+					"name": "normal",
+					"kind": "property",
+					"type": "dict[str, float]"
+				}
+			]
+		},
+		"MutableRegion": {
+			"module": "foldnano.edit",
+			"doc": "",
+			"members": [
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "kind",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "plane_id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "vh_order",
+					"kind": "property",
+					"type": "list[str]"
+				},
+				{
+					"name": "step",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "default_max_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "max_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "min_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "set_max_base",
+					"kind": "method",
+					"signature": "(new_max_base: int)",
+					"returns": "None",
+					"doc": "Lengthen or shorten every VH in this region so the region ends at ``new_max_base``."
+				},
+				{
+					"name": "can_set_max_base",
+					"kind": "method",
+					"signature": "(new_max_base: int)",
+					"returns": "Check"
+				},
+				{
+					"name": "increase_length_by",
+					"kind": "method",
+					"signature": "(delta: int)",
+					"returns": "None",
+					"doc": "Extend all VHs in this region by ``delta`` bases."
+				},
+				{
+					"name": "reduce_unused_length",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None",
+					"doc": "Shorten the region to the strands it holds, rounded up to ``step`` and at least two steps, like the strand view's reduce-length button. Does nothing when already that short."
+				},
+				{
+					"name": "remove_all_skips",
+					"kind": "method",
+					"signature": "()",
+					"returns": "int",
+					"doc": "Turn every skip in this region back into a plain base; returns how many."
+				},
+				{
+					"name": "remove_all_insertions",
+					"kind": "method",
+					"signature": "()",
+					"returns": "int",
+					"doc": "Turn every insertion in this region back into a plain base; returns how many."
+				},
+				{
+					"name": "supports_lattice_grid",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "virtual_helices",
+					"kind": "property",
+					"type": "list[MutableVirtualHelix]"
+				}
+			]
+		},
+		"LatticedRegion": {
+			"module": "foldnano.edit",
+			"doc": "HONEYCOMB / SQUARE region \u2014 supports adding VHs at lattice coordinates.",
+			"members": [
+				{
+					"name": "add_vh_at",
+					"kind": "method",
+					"signature": "(row: int, col: int, length: int | None=None)",
+					"returns": "MutableVirtualHelix",
+					"doc": "Add a VH to the offline mirror."
+				},
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "kind",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "plane_id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "vh_order",
+					"kind": "property",
+					"type": "list[str]"
+				},
+				{
+					"name": "step",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "default_max_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "max_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "min_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "set_max_base",
+					"kind": "method",
+					"signature": "(new_max_base: int)",
+					"returns": "None",
+					"doc": "Lengthen or shorten every VH in this region so the region ends at ``new_max_base``."
+				},
+				{
+					"name": "can_set_max_base",
+					"kind": "method",
+					"signature": "(new_max_base: int)",
+					"returns": "Check"
+				},
+				{
+					"name": "increase_length_by",
+					"kind": "method",
+					"signature": "(delta: int)",
+					"returns": "None",
+					"doc": "Extend all VHs in this region by ``delta`` bases."
+				},
+				{
+					"name": "reduce_unused_length",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None",
+					"doc": "Shorten the region to the strands it holds, rounded up to ``step`` and at least two steps, like the strand view's reduce-length button. Does nothing when already that short."
+				},
+				{
+					"name": "remove_all_skips",
+					"kind": "method",
+					"signature": "()",
+					"returns": "int",
+					"doc": "Turn every skip in this region back into a plain base; returns how many."
+				},
+				{
+					"name": "remove_all_insertions",
+					"kind": "method",
+					"signature": "()",
+					"returns": "int",
+					"doc": "Turn every insertion in this region back into a plain base; returns how many."
+				},
+				{
+					"name": "supports_lattice_grid",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "virtual_helices",
+					"kind": "property",
+					"type": "list[MutableVirtualHelix]"
+				}
+			]
+		},
+		"FreeformRegion": {
+			"module": "foldnano.edit",
+			"doc": "Freeform region \u2014 VHs placed by ``localFrame`` rather than lattice coords.",
+			"members": [
+				{
+					"name": "add_vh_at",
+					"kind": "method",
+					"signature": "(origin: tuple[float, float, float], direction: tuple[float, float, float]=(0.0, 0.0, 1.0), length: int | None=None)",
+					"returns": "MutableVirtualHelix",
+					"doc": "Add a new VH to this freeform region at the given 3D position."
+				},
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "kind",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "plane_id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "vh_order",
+					"kind": "property",
+					"type": "list[str]"
+				},
+				{
+					"name": "step",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "default_max_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "max_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "min_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "set_max_base",
+					"kind": "method",
+					"signature": "(new_max_base: int)",
+					"returns": "None",
+					"doc": "Lengthen or shorten every VH in this region so the region ends at ``new_max_base``."
+				},
+				{
+					"name": "can_set_max_base",
+					"kind": "method",
+					"signature": "(new_max_base: int)",
+					"returns": "Check"
+				},
+				{
+					"name": "increase_length_by",
+					"kind": "method",
+					"signature": "(delta: int)",
+					"returns": "None",
+					"doc": "Extend all VHs in this region by ``delta`` bases."
+				},
+				{
+					"name": "reduce_unused_length",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None",
+					"doc": "Shorten the region to the strands it holds, rounded up to ``step`` and at least two steps, like the strand view's reduce-length button. Does nothing when already that short."
+				},
+				{
+					"name": "remove_all_skips",
+					"kind": "method",
+					"signature": "()",
+					"returns": "int",
+					"doc": "Turn every skip in this region back into a plain base; returns how many."
+				},
+				{
+					"name": "remove_all_insertions",
+					"kind": "method",
+					"signature": "()",
+					"returns": "int",
+					"doc": "Turn every insertion in this region back into a plain base; returns how many."
+				},
+				{
+					"name": "supports_lattice_grid",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "virtual_helices",
+					"kind": "property",
+					"type": "list[MutableVirtualHelix]"
+				}
+			]
+		},
+		"WireframeRegion": {
+			"module": "foldnano.edit",
+			"doc": "Wireframe region \u2014 a freeform region that can hold the geometry it was built from.",
+			"members": [
+				{
+					"name": "reference_geometry",
+					"kind": "property",
+					"type": "ReferenceGeometry | None"
+				},
+				{
+					"name": "set_reference_geometry",
+					"kind": "method",
+					"signature": "(geometry: ReferenceGeometry | None)",
+					"returns": "None",
+					"doc": "Store the geometry this region was built from, or remove it with ``None``."
+				},
+				{
+					"name": "add_vh_at",
+					"kind": "method",
+					"signature": "(origin: tuple[float, float, float], direction: tuple[float, float, float]=(0.0, 0.0, 1.0), length: int | None=None)",
+					"returns": "MutableVirtualHelix",
+					"doc": "Add a new VH to this freeform region at the given 3D position."
+				},
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "kind",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "plane_id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "vh_order",
+					"kind": "property",
+					"type": "list[str]"
+				},
+				{
+					"name": "step",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "default_max_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "max_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "min_base",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "set_max_base",
+					"kind": "method",
+					"signature": "(new_max_base: int)",
+					"returns": "None",
+					"doc": "Lengthen or shorten every VH in this region so the region ends at ``new_max_base``."
+				},
+				{
+					"name": "can_set_max_base",
+					"kind": "method",
+					"signature": "(new_max_base: int)",
+					"returns": "Check"
+				},
+				{
+					"name": "increase_length_by",
+					"kind": "method",
+					"signature": "(delta: int)",
+					"returns": "None",
+					"doc": "Extend all VHs in this region by ``delta`` bases."
+				},
+				{
+					"name": "reduce_unused_length",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None",
+					"doc": "Shorten the region to the strands it holds, rounded up to ``step`` and at least two steps, like the strand view's reduce-length button. Does nothing when already that short."
+				},
+				{
+					"name": "remove_all_skips",
+					"kind": "method",
+					"signature": "()",
+					"returns": "int",
+					"doc": "Turn every skip in this region back into a plain base; returns how many."
+				},
+				{
+					"name": "remove_all_insertions",
+					"kind": "method",
+					"signature": "()",
+					"returns": "int",
+					"doc": "Turn every insertion in this region back into a plain base; returns how many."
+				},
+				{
+					"name": "supports_lattice_grid",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "virtual_helices",
+					"kind": "property",
+					"type": "list[MutableVirtualHelix]"
+				}
+			]
+		},
+		"MutableVirtualHelix": {
+			"module": "foldnano.edit",
+			"doc": "",
+			"members": [
+				{
+					"name": "index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "region_id",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "length",
+					"kind": "property",
+					"type": "int",
+					"settable": true
+				},
+				{
+					"name": "row",
+					"kind": "property",
+					"type": "int | None"
+				},
+				{
+					"name": "col",
+					"kind": "property",
+					"type": "int | None"
+				},
+				{
+					"name": "is_freeform",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "parity_is_even",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "local_frame",
+					"kind": "property",
+					"type": "dict[str, Any] | None",
+					"settable": true
+				},
+				{
+					"name": "roll_deg",
+					"kind": "property",
+					"type": "float | None",
+					"doc": "Rotation of a freeform helix about its own axis, in degrees (-180, 180].",
+					"settable": true
+				},
+				{
+					"name": "move_to",
+					"kind": "method",
+					"signature": "(col: int, row: int)",
+					"returns": "None",
+					"doc": "Move this lattice VH to (col, row), preserving parity."
+				},
+				{
+					"name": "is_even_parity",
+					"kind": "property",
+					"type": "bool",
+					"doc": "Same as ``parity_is_even``; named after the host's ``VirtualHelix.isEvenParity``."
+				},
+				{
+					"name": "strand_sets",
+					"kind": "property",
+					"type": "list[MutableStrandSet]",
+					"doc": "``[strand set 0, strand set 1]`` \u2014 see :class:`MutableStrandSet`."
+				},
+				{
+					"name": "segments_at",
+					"kind": "method",
+					"signature": "(bp_index: int, strand_index: int | None=None)",
+					"returns": "list[MutableSegment | SegmentView]",
+					"doc": "Segments covering ``bp_index`` \u2014 on one strand set, or both (strand 0 first)."
+				},
+				{
+					"name": "potential_xover_sites",
+					"kind": "method",
+					"signature": "(strand_index: int)",
+					"returns": "list[CrossoverSite]",
+					"doc": "Potential crossover sites from one strand set, as the host's ``potentialXoverSites(vh)[strand_index]``."
+				},
+				{
+					"name": "strand_set_segment_ids",
+					"kind": "property",
+					"type": "list[list[str]]"
+				}
+			]
+		},
+		"MutableStrandSet": {
+			"module": "foldnano.edit",
+			"doc": "One strand of a VH \u2014 mirrors the host's ``StrandSet``.",
+			"members": [
+				{
+					"name": "strand_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "virtual_helix",
+					"kind": "property",
+					"type": "MutableVirtualHelix"
+				},
+				{
+					"name": "segment_ids",
+					"kind": "property",
+					"type": "list[str]",
+					"doc": "Ids of this strand's segments, sorted by their low bp."
+				},
+				{
+					"name": "segments",
+					"kind": "property",
+					"type": "list[MutableSegment | SegmentView]",
+					"doc": "This strand's segments, sorted by their low bp."
+				},
+				{
+					"name": "is_empty",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "is_index_occupied",
+					"kind": "method",
+					"signature": "(bp_index: int)",
+					"returns": "bool"
+				},
+				{
+					"name": "is_index_occupied_by",
+					"kind": "method",
+					"signature": "(bp_index: int)",
+					"returns": "MutableSegment | SegmentView | None",
+					"doc": "The segment covering ``bp_index`` on this strand, or ``None``."
+				},
+				{
+					"name": "is_range_occupied",
+					"kind": "method",
+					"signature": "(start_index: int, end_index: int)",
+					"returns": "bool",
+					"doc": "True when any segment overlaps the inclusive range (either order)."
+				},
+				{
+					"name": "segments_in_range",
+					"kind": "method",
+					"signature": "(start_index: int, end_index: int)",
+					"returns": "list[MutableSegment | SegmentView]",
+					"doc": "Segments overlapping the inclusive range (either order), sorted by low bp."
+				},
+				{
+					"name": "free_ranges",
+					"kind": "method",
+					"signature": "()",
+					"returns": "list[tuple[int, int]]",
+					"doc": "Maximal free inclusive ``(low, high)`` ranges within the VH's region bounds (where ``part.create_segment`` may place a segment)."
+				}
+			]
+		},
+		"MutableOligo": {
+			"module": "foldnano.edit",
+			"doc": "A strand of linked segments: an ordinary oligo or a repeat group's original.",
+			"members": [
+				{
+					"name": "color",
+					"kind": "property",
+					"type": "str",
+					"settable": true
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str | None",
+					"settable": true
+				},
+				{
+					"name": "is_scaffold",
+					"kind": "property",
+					"type": "bool",
+					"settable": true
+				},
+				{
+					"name": "five_modification",
+					"kind": "property",
+					"type": "str | None",
+					"doc": "Modification on the oligo's free 5\u2032 end (``None`` when unset or circular).",
+					"settable": true
+				},
+				{
+					"name": "three_modification",
+					"kind": "property",
+					"type": "str | None",
+					"doc": "Modification on the oligo's free 3\u2032 end (``None`` when unset or circular).",
+					"settable": true
+				},
+				{
+					"name": "fill_sequence",
+					"kind": "method",
+					"signature": "(sequence: str, start: 'SegmentView | None'=None)",
+					"returns": "None",
+					"doc": "Write the oligo's bases 5'\u21923'. ``len(sequence)`` must equal ``nucleotide_count``. A linear oligo starts at its free 5' end. A circular one starts at the 5' end of ``start`` (one of its segments), by default the segment with the lowest 5' end (helix index, then bp), as the app's oligo report reads it. Only this oligo changes: the opposite strand is never filled, so a disagreement shows as a mismatch in the editor."
+				},
+				{
+					"name": "remove",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None",
+					"doc": "Same as ``part.remove_oligo(oligo)``."
+				},
+				{
+					"name": "segments",
+					"kind": "property",
+					"type": "list[MutableSegment]"
+				},
+				{
+					"name": "five_prime",
+					"kind": "property",
+					"type": "MutableSegmentEnd | None",
+					"doc": "The oligo's free 5\u2032 end, or ``None`` for a circular oligo."
+				},
+				{
+					"name": "three_prime",
+					"kind": "property",
+					"type": "MutableSegmentEnd | None",
+					"doc": "The oligo's free 3\u2032 end, or ``None`` for a circular oligo."
+				},
+				{
+					"name": "get_segment",
+					"kind": "method",
+					"signature": "(segment_id: str)",
+					"returns": "MutableSegment | None"
+				},
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "is_sequence_locked",
+					"kind": "property",
+					"type": "bool",
+					"doc": "Set when a sequence was applied deliberately in the editor. A reminder, not a lock: any change to the bases (a plugin's included) clears it, and plugins can't set it."
+				},
+				{
+					"name": "is_circular",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True if every segment's 3\u2032 end is connected to another segment in this oligo."
+				},
+				{
+					"name": "sequence",
+					"kind": "property",
+					"type": "str",
+					"doc": "Its bases 5'\u21923' from the free 5' end (a circular oligo from the segment with the lowest 5' end, as ``fill_sequence`` writes it); ``N`` for a base never assigned."
+				},
+				{
+					"name": "nucleotide_count",
+					"kind": "property",
+					"type": "int",
+					"doc": "Bases it holds, skips and insertions counted."
+				},
+				{
+					"name": "touches_regions",
+					"kind": "method",
+					"signature": "()",
+					"returns": "set[str]",
+					"doc": "Set of region IDs this oligo's segments visit (cross-region detection)."
+				},
+				{
+					"name": "is_mirror",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True for a mirror oligo: a read-only copy of a repeat group's original."
+				},
+				{
+					"name": "mirror_of",
+					"kind": "property",
+					"type": "MirrorInfo | None",
+					"doc": "For a mirror: its ``(group, instance, source)``; ``None`` otherwise."
+				},
+				{
+					"name": "repeat_group",
+					"kind": "property",
+					"type": "MutableRepeatGroup | None",
+					"doc": "The repeat group this oligo is an original of (``None`` for mirrors and ordinary oligos; a mirror's group is ``mirror_of.group``)."
+				}
+			]
+		},
+		"MutableSegment": {
+			"module": "foldnano.edit",
+			"doc": "A stretch of one strand of one VH, part of an oligo.",
+			"members": [
+				{
+					"name": "five_modification",
+					"kind": "property",
+					"type": "str | None",
+					"settable": true
+				},
+				{
+					"name": "three_modification",
+					"kind": "property",
+					"type": "str | None",
+					"settable": true
+				},
+				{
+					"name": "move_five_prime_to",
+					"kind": "method",
+					"signature": "(new_index: int)",
+					"returns": "None",
+					"doc": "Move the 5\u2032 terminus to ``new_index`` (same as ``seg.five_prime.index = new_index``)."
+				},
+				{
+					"name": "move_three_prime_to",
+					"kind": "method",
+					"signature": "(new_index: int)",
+					"returns": "None",
+					"doc": "Move the 3\u2032 terminus to ``new_index`` (same as ``seg.three_prime.index = new_index``)."
+				},
+				{
+					"name": "remove",
+					"kind": "method",
+					"signature": "()",
+					"returns": "MutableOligo | None",
+					"doc": "Same as ``part.remove_segment(seg)``."
+				},
+				{
+					"name": "five_prime",
+					"kind": "property",
+					"type": "MutableSegmentEnd"
+				},
+				{
+					"name": "three_prime",
+					"kind": "property",
+					"type": "MutableSegmentEnd"
+				},
+				{
+					"name": "oligo",
+					"kind": "property",
+					"type": "MutableOligo"
+				},
+				{
+					"name": "slots",
+					"kind": "property",
+					"type": "list[MutableSlot]"
+				},
+				{
+					"name": "slot_at",
+					"kind": "method",
+					"signature": "(bp_index: int)",
+					"returns": "MutableSlot",
+					"doc": "Return a proxy for the slot at ``bp_index`` (created on first write)."
+				},
+				{
+					"name": "fill_sequence",
+					"kind": "method",
+					"signature": "(sequence: str)",
+					"returns": "None",
+					"doc": "Write this segment's bases 5'\u21923'. ``len(sequence)`` must equal ``nucleotide_count``. Only this strand changes: the opposite strand is never filled, so a disagreement shows as a mismatch in the editor."
+				},
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "oligo_id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "vh_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "five_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "three_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "length",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "low_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "high_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "in_virtual_helix",
+					"kind": "property",
+					"type": "MutableVirtualHelix"
+				},
+				{
+					"name": "in_strand_index",
+					"kind": "property",
+					"type": "int",
+					"doc": "0 or 1 \u2014 which strand set of its VH this segment lives on."
+				},
+				{
+					"name": "connected_from_segment_id",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "connected_to_segment_id",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "sequence",
+					"kind": "property",
+					"type": "str",
+					"doc": "Its bases 5'\u21923'; ``N`` for a base never assigned."
+				},
+				{
+					"name": "nucleotide_count",
+					"kind": "property",
+					"type": "int",
+					"doc": "Bases it holds: one per position, none for a skip, n for an insertion."
+				}
+			]
+		},
+		"MutableSegmentEnd": {
+			"module": "foldnano.edit",
+			"doc": "One end of a segment \u2014 mirrors the host's ``SegmentEnd``. Setting ``index`` moves the end, like assigning ``SegmentEnd.index`` on the host.",
+			"members": [
+				{
+					"name": "index",
+					"kind": "property",
+					"type": "int",
+					"settable": true
+				},
+				{
+					"name": "can_move_to",
+					"kind": "method",
+					"signature": "(new_index: int)",
+					"returns": "Check",
+					"doc": "Port of ``SegmentEnd.canMoveTo``: within the VH length, the swept range free of other segments, the segment keeps its direction, and a constrained end only moves to a matching crossover site. Also refuses a skip/insertion bp."
+				},
+				{
+					"name": "modification",
+					"kind": "property",
+					"type": "str | None",
+					"settable": true
+				},
+				{
+					"name": "segment",
+					"kind": "property",
+					"type": "MutableSegment"
+				},
+				{
+					"name": "connected_segment",
+					"kind": "property",
+					"type": "MutableSegment | None"
+				},
+				{
+					"name": "connected_end",
+					"kind": "property",
+					"type": "MutableSegmentEnd | None",
+					"doc": "The end on the other side of this end's connection (3' \u2194 5')."
+				},
+				{
+					"name": "is_three_prime",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "is_free",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "is_constrained",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True when this end is connected across a lattice crossover site."
+				},
+				{
+					"name": "in_virtual_helix",
+					"kind": "property",
+					"type": "MutableVirtualHelix"
+				},
+				{
+					"name": "in_strand_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "is_adjacent_to",
+					"kind": "method",
+					"signature": "(other: 'SegmentEndView')",
+					"returns": "bool",
+					"doc": "Port of ``SegmentEnd.isAdjacentTo``: same VH and strand, 1 bp apart."
+				}
+			]
+		},
+		"MutableSlot": {
+			"module": "foldnano.edit",
+			"doc": "One position on a segment \u2014 sequence, skip, or insertion.",
+			"members": [
+				{
+					"name": "seq",
+					"kind": "property",
+					"type": "str",
+					"settable": true
+				},
+				{
+					"name": "can_set_skip",
+					"kind": "method",
+					"signature": "()",
+					"returns": "Check",
+					"doc": "Whether ``set_skip(True)`` is allowed here."
+				},
+				{
+					"name": "can_set_insertion",
+					"kind": "method",
+					"signature": "()",
+					"returns": "Check",
+					"doc": "Whether ``set_insertion(...)`` is allowed here (same rules as a skip, but an existing insertion may be replaced)."
+				},
+				{
+					"name": "set_skip",
+					"kind": "method",
+					"signature": "(value: bool)",
+					"returns": "None"
+				},
+				{
+					"name": "remove_skip_or_insertion",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None",
+					"doc": "Turn a skip or insertion back into a plain base on both strands (``OligoSegment.removeSkipOrInsertion``); a plain slot is left alone."
+				},
+				{
+					"name": "set_insertion",
+					"kind": "method",
+					"signature": "(sequence: str)",
+					"returns": "None"
+				},
+				{
+					"name": "bp_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "skip",
+					"kind": "property",
+					"type": "bool"
+				}
+			]
+		},
+		"MirrorOligo": {
+			"module": "foldnano.edit",
+			"doc": "A mirror oligo: the copy of a repeat group's original at one instance's offset.",
+			"members": [
+				{
+					"name": "source",
+					"kind": "property",
+					"type": "MutableOligo",
+					"doc": "The original this mirror copies (same as ``mirror_of.source``)."
+				},
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "color",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "is_scaffold",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "is_sequence_locked",
+					"kind": "property",
+					"type": "bool",
+					"doc": "Set when a sequence was applied deliberately in the editor. A reminder, not a lock: any change to the bases (a plugin's included) clears it, and plugins can't set it."
+				},
+				{
+					"name": "is_circular",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True if every segment's 3\u2032 end is connected to another segment in this oligo."
+				},
+				{
+					"name": "segments",
+					"kind": "property",
+					"type": "list[SegmentView]"
+				},
+				{
+					"name": "five_prime",
+					"kind": "property",
+					"type": "SegmentEndView | None",
+					"doc": "The oligo's free 5\u2032 end, or ``None`` for a circular oligo."
+				},
+				{
+					"name": "three_prime",
+					"kind": "property",
+					"type": "SegmentEndView | None",
+					"doc": "The oligo's free 3\u2032 end, or ``None`` for a circular oligo."
+				},
+				{
+					"name": "get_segment",
+					"kind": "method",
+					"signature": "(segment_id: str)",
+					"returns": "SegmentView | None"
+				},
+				{
+					"name": "sequence",
+					"kind": "property",
+					"type": "str",
+					"doc": "Its bases 5'\u21923' from the free 5' end (a circular oligo from the segment with the lowest 5' end, as ``fill_sequence`` writes it); ``N`` for a base never assigned."
+				},
+				{
+					"name": "nucleotide_count",
+					"kind": "property",
+					"type": "int",
+					"doc": "Bases it holds, skips and insertions counted."
+				},
+				{
+					"name": "five_modification",
+					"kind": "property",
+					"type": "str | None",
+					"doc": "Modification on the oligo's free 5\u2032 end (``None`` when unset or circular)."
+				},
+				{
+					"name": "three_modification",
+					"kind": "property",
+					"type": "str | None",
+					"doc": "Modification on the oligo's free 3\u2032 end (``None`` when unset or circular)."
+				},
+				{
+					"name": "touches_regions",
+					"kind": "method",
+					"signature": "()",
+					"returns": "set[str]",
+					"doc": "Set of region IDs this oligo's segments visit (cross-region detection)."
+				},
+				{
+					"name": "is_mirror",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True for a mirror oligo: a read-only copy of a repeat group's original."
+				},
+				{
+					"name": "mirror_of",
+					"kind": "property",
+					"type": "MirrorInfo | None",
+					"doc": "For a mirror: its ``(group, instance, source)``; ``None`` otherwise."
+				},
+				{
+					"name": "repeat_group",
+					"kind": "property",
+					"type": "MutableRepeatGroup | None",
+					"doc": "The repeat group this oligo is an original of (``None`` for mirrors and ordinary oligos; a mirror's group is ``mirror_of.group``)."
+				}
+			]
+		},
+		"OligoView": {
+			"module": "foldnano.edit",
+			"doc": "A strand of linked segments (read-only). See :class:`MutableOligo` and :class:`MirrorOligo`.",
+			"members": [
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "color",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "is_scaffold",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "is_sequence_locked",
+					"kind": "property",
+					"type": "bool",
+					"doc": "Set when a sequence was applied deliberately in the editor. A reminder, not a lock: any change to the bases (a plugin's included) clears it, and plugins can't set it."
+				},
+				{
+					"name": "is_circular",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True if every segment's 3\u2032 end is connected to another segment in this oligo."
+				},
+				{
+					"name": "segments",
+					"kind": "property",
+					"type": "list[SegmentView]"
+				},
+				{
+					"name": "five_prime",
+					"kind": "property",
+					"type": "SegmentEndView | None",
+					"doc": "The oligo's free 5\u2032 end, or ``None`` for a circular oligo."
+				},
+				{
+					"name": "three_prime",
+					"kind": "property",
+					"type": "SegmentEndView | None",
+					"doc": "The oligo's free 3\u2032 end, or ``None`` for a circular oligo."
+				},
+				{
+					"name": "get_segment",
+					"kind": "method",
+					"signature": "(segment_id: str)",
+					"returns": "SegmentView | None"
+				},
+				{
+					"name": "sequence",
+					"kind": "property",
+					"type": "str",
+					"doc": "Its bases 5'\u21923' from the free 5' end (a circular oligo from the segment with the lowest 5' end, as ``fill_sequence`` writes it); ``N`` for a base never assigned."
+				},
+				{
+					"name": "nucleotide_count",
+					"kind": "property",
+					"type": "int",
+					"doc": "Bases it holds, skips and insertions counted."
+				},
+				{
+					"name": "five_modification",
+					"kind": "property",
+					"type": "str | None",
+					"doc": "Modification on the oligo's free 5\u2032 end (``None`` when unset or circular)."
+				},
+				{
+					"name": "three_modification",
+					"kind": "property",
+					"type": "str | None",
+					"doc": "Modification on the oligo's free 3\u2032 end (``None`` when unset or circular)."
+				},
+				{
+					"name": "touches_regions",
+					"kind": "method",
+					"signature": "()",
+					"returns": "set[str]",
+					"doc": "Set of region IDs this oligo's segments visit (cross-region detection)."
+				},
+				{
+					"name": "is_mirror",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True for a mirror oligo: a read-only copy of a repeat group's original."
+				},
+				{
+					"name": "mirror_of",
+					"kind": "property",
+					"type": "MirrorInfo | None",
+					"doc": "For a mirror: its ``(group, instance, source)``; ``None`` otherwise."
+				},
+				{
+					"name": "repeat_group",
+					"kind": "property",
+					"type": "MutableRepeatGroup | None",
+					"doc": "The repeat group this oligo is an original of (``None`` for mirrors and ordinary oligos; a mirror's group is ``mirror_of.group``)."
+				}
+			]
+		},
+		"SegmentView": {
+			"module": "foldnano.edit",
+			"doc": "A stretch of one strand of one VH, part of an oligo (read-only).",
+			"members": [
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "oligo_id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "vh_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "five_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "three_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "length",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "five_prime",
+					"kind": "property",
+					"type": "SegmentEndView"
+				},
+				{
+					"name": "three_prime",
+					"kind": "property",
+					"type": "SegmentEndView"
+				},
+				{
+					"name": "low_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "high_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "in_virtual_helix",
+					"kind": "property",
+					"type": "MutableVirtualHelix"
+				},
+				{
+					"name": "in_strand_index",
+					"kind": "property",
+					"type": "int",
+					"doc": "0 or 1 \u2014 which strand set of its VH this segment lives on."
+				},
+				{
+					"name": "oligo",
+					"kind": "property",
+					"type": "OligoView"
+				},
+				{
+					"name": "five_modification",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "three_modification",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "connected_from_segment_id",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "connected_to_segment_id",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "slots",
+					"kind": "property",
+					"type": "list[SlotView]"
+				},
+				{
+					"name": "slot_at",
+					"kind": "method",
+					"signature": "(bp_index: int)",
+					"returns": "SlotView",
+					"doc": "Return a proxy for the slot at ``bp_index`` (created on first write)."
+				},
+				{
+					"name": "sequence",
+					"kind": "property",
+					"type": "str",
+					"doc": "Its bases 5'\u21923'; ``N`` for a base never assigned."
+				},
+				{
+					"name": "nucleotide_count",
+					"kind": "property",
+					"type": "int",
+					"doc": "Bases it holds: one per position, none for a skip, n for an insertion."
+				}
+			]
+		},
+		"SegmentEndView": {
+			"module": "foldnano.edit",
+			"doc": "One end of a segment \u2014 mirrors the host's ``SegmentEnd`` (``FivePrimeEnd`` / ``ThreePrimeEnd``), read-only.",
+			"members": [
+				{
+					"name": "segment",
+					"kind": "property",
+					"type": "SegmentView"
+				},
+				{
+					"name": "is_three_prime",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "modification",
+					"kind": "property",
+					"type": "str | None"
+				},
+				{
+					"name": "connected_segment",
+					"kind": "property",
+					"type": "SegmentView | None"
+				},
+				{
+					"name": "connected_end",
+					"kind": "property",
+					"type": "SegmentEndView | None",
+					"doc": "The end on the other side of this end's connection (3' \u2194 5')."
+				},
+				{
+					"name": "is_free",
+					"kind": "property",
+					"type": "bool"
+				},
+				{
+					"name": "is_constrained",
+					"kind": "property",
+					"type": "bool",
+					"doc": "True when this end is connected across a lattice crossover site."
+				},
+				{
+					"name": "in_virtual_helix",
+					"kind": "property",
+					"type": "MutableVirtualHelix"
+				},
+				{
+					"name": "in_strand_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "is_adjacent_to",
+					"kind": "method",
+					"signature": "(other: 'SegmentEndView')",
+					"returns": "bool",
+					"doc": "Port of ``SegmentEnd.isAdjacentTo``: same VH and strand, 1 bp apart."
+				}
+			]
+		},
+		"SlotView": {
+			"module": "foldnano.edit",
+			"doc": "One position on a segment \u2014 sequence, skip, or insertion (read-only).",
+			"members": [
+				{
+					"name": "bp_index",
+					"kind": "property",
+					"type": "int"
+				},
+				{
+					"name": "seq",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "skip",
+					"kind": "property",
+					"type": "bool"
+				}
+			]
+		},
+		"MutableRepeatGroup": {
+			"module": "foldnano.edit",
+			"doc": "A repeat group (the host's ``RepeatGroup``): originals plus one copy per instance.",
+			"members": [
+				{
+					"name": "id",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "name",
+					"kind": "property",
+					"type": "str"
+				},
+				{
+					"name": "instances",
+					"kind": "property",
+					"type": "list[RepeatInstance]",
+					"doc": "The copies, in the order the host places them."
+				},
+				{
+					"name": "get_instance",
+					"kind": "method",
+					"signature": "(instance_id: str)",
+					"returns": "RepeatInstance | None"
+				},
+				{
+					"name": "originals",
+					"kind": "property",
+					"type": "list[MutableOligo]",
+					"doc": "The oligos being repeated (``oligo.repeat_group is self``)."
+				},
+				{
+					"name": "mirrors",
+					"kind": "property",
+					"type": "list[MirrorOligo]",
+					"doc": "Every mirror oligo of this group, across all instances."
+				},
+				{
+					"name": "mirrors_of",
+					"kind": "method",
+					"signature": "(instance: RepeatInstance | str)",
+					"returns": "list[MirrorOligo]",
+					"doc": "The mirror oligos of one instance (one per original)."
+				},
+				{
+					"name": "add_instance",
+					"kind": "method",
+					"signature": "(bp_offset: int)",
+					"returns": "RepeatInstance",
+					"doc": "Add a copy ``bp_offset`` bp along the originals' VHs (the panel's **Add copy**)."
+				},
+				{
+					"name": "can_add_instance",
+					"kind": "method",
+					"signature": "(bp_offset: int)",
+					"returns": "Check",
+					"doc": "Whether :meth:`add_instance` accepts this offset: not 0 or an offset the group already has, and every copy placeable (no overlap, crossovers on matching lattice sites, skips/insertions paired)."
+				},
+				{
+					"name": "remove_instance",
+					"kind": "method",
+					"signature": "(instance: RepeatInstance | str)",
+					"returns": "None",
+					"doc": "Remove one copy and its mirror oligos (the \u2715 on a copy's chip). Removing the last copy deletes the group; its originals become ordinary oligos."
+				},
+				{
+					"name": "detach",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None",
+					"doc": "Dissolve the group, keeping the mirrors as independent, editable oligos."
+				},
+				{
+					"name": "delete",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None",
+					"doc": "Remove the group and its mirror oligos; the originals stay as ordinary oligos."
+				}
+			]
+		},
+		"RepeatInstance": {
+			"module": "foldnano.edit",
+			"doc": "One copy of a repeat group: its id and its bp offset from the originals.",
+			"members": []
+		},
+		"MirrorInfo": {
+			"module": "foldnano.edit",
+			"doc": "What a mirror oligo copies: ``oligo.mirror_of``.",
+			"members": []
+		},
+		"SegmentSpec": {
+			"module": "foldnano.edit",
+			"doc": "One segment of a :meth:`MutablePart.create_oligo` path: a VH and its 5\u2032/3\u2032 bp.",
+			"members": []
+		},
+		"CrossoverSite": {
+			"module": "foldnano.edit",
+			"doc": "One potential crossover site, as the host's ``CrossoverSite``.",
+			"members": []
+		},
+		"Check": {
+			"module": "foldnano.edit",
+			"doc": "``ok`` plus the ``reason`` it is not, like the host's ``DuplicateCheck``.",
+			"members": [
+				{
+					"name": "ok",
+					"kind": "attribute",
+					"type": "bool"
+				},
+				{
+					"name": "reason",
+					"kind": "attribute",
+					"type": "str | None"
+				},
+				{
+					"name": "passed",
+					"kind": "method",
+					"signature": "()",
+					"returns": "Check"
+				},
+				{
+					"name": "failed",
+					"kind": "method",
+					"signature": "(reason: str)",
+					"returns": "Check"
+				},
+				{
+					"name": "raise_if_failed",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None",
+					"doc": "Raise :class:`InvalidOperationError` with ``reason`` unless ``ok``."
+				}
+			]
+		},
+		"InvalidOperationError": {
+			"module": "foldnano.edit",
+			"doc": "An edit the model refuses (occupied range, out of bounds, ...).",
+			"members": []
+		},
+		"MutationLog": {
+			"module": "foldnano.edit",
+			"doc": "Append-only ordered log of ops.",
+			"members": [
+				{
+					"name": "append",
+					"kind": "method",
+					"signature": "(op: dict[str, Any])",
+					"returns": "None"
+				},
+				{
+					"name": "to_list",
+					"kind": "method",
+					"signature": "()",
+					"returns": "list[dict[str, Any]]",
+					"doc": "Return a shallow copy of the op list \u2014 safe to JSON-encode."
+				},
+				{
+					"name": "clear",
+					"kind": "method",
+					"signature": "()",
+					"returns": "None"
+				}
+			]
+		},
+		"Transport": {
+			"module": "foldnano.edit",
+			"doc": "Common interface for offline (mirror) and live (JS RPC) transports.",
+			"members": [
+				{
+					"name": "apply",
+					"kind": "method",
+					"signature": "(op: dict[str, Any])",
+					"returns": "None"
+				},
+				{
+					"name": "read_part",
+					"kind": "method",
+					"signature": "()",
+					"returns": "dict[str, Any]"
+				},
+				{
+					"name": "log",
+					"kind": "property",
+					"type": "list[dict[str, Any]]"
+				}
+			]
+		},
+		"OfflineTransport": {
+			"module": "foldnano.edit",
+			"doc": "In-process transport.",
+			"members": [
+				{
+					"name": "raw",
+					"kind": "property",
+					"type": "dict[str, Any]"
+				},
+				{
+					"name": "log",
+					"kind": "property",
+					"type": "list[dict[str, Any]]"
+				},
+				{
+					"name": "read_part",
+					"kind": "method",
+					"signature": "()",
+					"returns": "dict[str, Any]"
+				},
+				{
+					"name": "apply",
+					"kind": "method",
+					"signature": "(op: dict[str, Any])",
+					"returns": "None"
+				}
+			]
+		}
+	}
+}

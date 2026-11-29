@@ -204,6 +204,13 @@ The `.top` file requires a base letter (A/T/C/G) for every nucleotide. cadnano d
    - The user chooses what to fill remaining **ssDNA** positions with: A / **T** / C / G / Random. Default is **T**, a common ssDNA placeholder in oxDNA simulations.
 5. On confirm, `exportPartToOxDna` is called with the chosen `fallbackBase`.
 
+When the design places more than one instance or has moved or hidden its only one (`offersAssemblyExport`;
+see `docs/editor-3d-view.md` § Assembly for the shared export scope), the Export menu's **All
+visible instances** option (on by default) exports `exportAssemblyToOxDna(doc, …)` instead: the same formatting over
+`buildAssemblyNtModel` (`docs/simulation-nt-model.md` § Assembly Model), and the dialog check
+uses `assemblyHasUnassignedSequence`. A one-Part export of a design with several Parts is
+named `<doc>.<part>`. Replay only maps one Part, so it refuses an all-instances export.
+
 ### Base resolution rules (`resolveBase`)
 
 `resolveBase` and `buildBaseCache` now live in `simulationNtModel.ts` (shared with the mrDNA
@@ -312,6 +319,11 @@ are the same in both views.
 
 When the rigid-body simulation (RBS) has been run and the _Use relaxed positions_ toggle is on, `exportOxDnaFn` passes the current `simOverrides` (a `Map<segmentId, BlockTransformOverride>`) to `exportPartToOxDna`. Each override rotates and translates the segment's nucleotides from their flat-lattice positions into the relaxed 3D layout.
 
+An all-instances export instead passes `relaxedParts` (`relaxedPartPoses` in
+`view3dSimulationState.ts`): the active Part's result as above, plus each other Part's kept
+result while it was shown and still matches its design, so every instance of those Parts is
+relaxed.
+
 The stale-positions warning (yellow Export button) appears when the topology has changed since the last simulation run — the exported coordinates are then from a previous solve that may not match the current design.
 
 ---
@@ -378,18 +390,18 @@ done
 
 Pick `sq` or `he` to match the design's lattice. Current long-bond counts:
 
-| Design                          | Foldnano | Taco | Notes                                 |
-| ------------------------------- | -------- | ---- | ------------------------------------- |
-| 8hb_2ab_8f                      | 30       | 12   |                                       |
-| Force clamp                     | 371      | 0    |                                       |
-| LargeTetrascaffold-B-3          | 318      | 36   |                                       |
-| NRs_antenna                     | 348      | 116  |                                       |
-| N_nanobase                      | 297      | 0    |                                       |
-| slottedcross                    | 410      | 4    |                                       |
-| 4FSF_25_2b_loopbackscaffold     | 304      | 164  |                                       |
-| Hilbert                         | —        | —    | no Taco reference                     |
-| righthanded_turbine_only        | —        | —    | no Taco reference                     |
-| Krishnan_NatCommun2016_pin pore | skipped  | —    | asymmetric insert/skip in legacy file |
+| Design                          | Foldnano | Taco | Notes                                    |
+| ------------------------------- | -------- | ---- | ---------------------------------------- |
+| 8hb_2ab_8f                      | 30       | 12   |                                          |
+| Force clamp                     | 371      | 0    |                                          |
+| LargeTetrascaffold-B-3          | 318      | 36   |                                          |
+| NRs_antenna                     | 348      | 116  |                                          |
+| N_nanobase                      | 297      | 0    |                                          |
+| slottedcross                    | 410      | 4    |                                          |
+| 4FSF_25_2b_loopbackscaffold     | 304      | 164  |                                          |
+| Hilbert                         | —        | —    | no Taco reference                        |
+| righthanded_turbine_only        | —        | —    | no Taco reference                        |
+| Krishnan_NatCommun2016_pin pore | skipped  | —    | insert on one strand only in legacy file |
 
 Foldnano counts are higher than tacoxDNA because the new symmetric NT model uses
 a different twist-offset convention (uniform per-region vs. per-VH in tacoxDNA),
@@ -418,8 +430,10 @@ The box is always **cubic** (equal sides). oxDNA requires a cubic box by default
 `(side/2, side/2, side/2)` before writing the `.dat` file.
 
 This matters because oxView — and any other center-of-mass-based PBC tool — recenters a loaded
-structure using the **mean** nucleotide position, then independently wraps each nucleotide
-("Monomer" inboxing, oxView's default) that falls more than half a box-length from that mean.
+structure on a center of mass, then independently wraps each nucleotide ("Monomer" inboxing,
+oxView's default) that falls more than half a box-length from that center. For a compact design
+that center is close to the mean. It is really a **periodic mean** (each coordinate is an angle on
+a circle one box side around; see `PBC_switchbox.ts` in oxView), which matters for hollow shapes.
 oxView does this unconditionally on every configuration load
 (`parseConf()` → `centerAndPBC()` in `ts/file_handling/io.ts`), using its own
 `centeringMode = 'Origin'` / `inboxingMode = 'Monomer'` defaults — it recomputes its own center
@@ -444,6 +458,19 @@ Two earlier versions of this exporter got this wrong in different ways:
 Sizing and centering around the **mean** (not the bbox midpoint) fixes both: it matches what
 oxView will independently recompute, so its wrap is a no-op, and the padding/margin headroom is
 measured from the point that actually matters.
+
+### Hollow shapes: growing the box
+
+A wireframe cube has its nucleotides on the outside, near the box walls, and little at its centre.
+At the compact box size the two far sides are closer to each other across the periodic boundary
+than through the middle, so the periodic mean lands on the box edge, half a box from the real
+centre. oxView then wraps every helix across, and the cube loads as a `#` shape even though the
+coordinates in the `.dat` are correct.
+
+`computeBoxForPeriodicViewers` runs oxView's formula on the compact box. If any nucleotide would be
+wrapped, the side grows to `4 × maxDev × 1.1`: with every nucleotide within a quarter box of the
+mean, the periodic mean stays inside that quarter too, so no nucleotide is over half a box from it.
+Designs that already survive keep the compact box, so their files don't change.
 
 Velocities and angular momenta are written as zeros, which is correct for a starting configuration.
 

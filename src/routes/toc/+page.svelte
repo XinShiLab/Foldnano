@@ -14,14 +14,25 @@
 	} from '$lib/services/storage';
 	import { githubMetadataStore, type GitHubFileMetadata } from '$lib/services/storage';
 	import {
+		designArchiveFileName,
+		downloadDesignArchive,
+		exportAllDesigns,
+	} from '$lib/services/storage/designArchive';
+	import { reportError } from '$lib/errorReporting';
+	import {
+		Download,
 		FilePlus,
 		FileSpreadsheet,
 		LayoutList,
+		LoaderCircle,
 		Rows3,
 		SquareArrowOutUpRight,
 		Trash2,
 	} from '@lucide/svelte';
 	import { onMount } from 'svelte';
+	import { notify } from '$lib/notifications/notify.svelte';
+	import DesignIdChip from '$lib/components/Editor/DesignIdChip.svelte';
+	import { trustedNow } from '$lib/services/serverClock';
 
 	const SORT_OPTIONS = {
 		'modified-desc': 'Last modified (newest)',
@@ -117,6 +128,39 @@
 		}
 	}
 
+	let isExporting = $state(false);
+
+	async function handleDownloadAll() {
+		isExporting = true;
+		try {
+			const now = await trustedNow();
+			const exportedAt = new Date(now.at);
+			const { zip, manifest, skipped } = await exportAllDesigns(
+				storageManager,
+				(docId) => githubMetadataStore.getFileMetadata(docId),
+				exportedAt,
+				now.clock
+			);
+			downloadDesignArchive(zip, exportedAt);
+			const count = manifest.designs.length;
+			const summary = `${count} design${count === 1 ? '' : 's'} in ${designArchiveFileName(exportedAt)}`;
+			if (skipped.length > 0) {
+				notify.warning(`Downloaded ${summary}`, {
+					description: `Couldn't read ${skipped.map((d) => `"${d.name || UNTITLED}"`).join(', ')}, so ${skipped.length === 1 ? 'it is' : 'they are'} not included.`,
+				});
+			} else {
+				notify.success(`Downloaded ${summary}`);
+			}
+		} catch (e) {
+			reportError(e, 'storage:export-all', { notify: false });
+			notify.error("Couldn't download your designs", {
+				description: e instanceof Error ? e.message : undefined,
+			});
+		} finally {
+			isExporting = false;
+		}
+	}
+
 	function formatDate(timestamp: number): string {
 		return new Date(timestamp).toLocaleString();
 	}
@@ -154,6 +198,21 @@
 				<h1 class="text-2xl font-semibold">Saved Documents</h1>
 			</div>
 			<div class="flex gap-2">
+				{#if documents.length > 0}
+					<Button
+						variant="outline"
+						disabled={isExporting}
+						title="Download every design saved in this browser as one .zip of .fn.json files"
+						onclick={handleDownloadAll}
+					>
+						{#if isExporting}
+							<LoaderCircle class="size-4 animate-spin" />
+						{:else}
+							<Download class="size-4" />
+						{/if}
+						Download All
+					</Button>
+				{/if}
 				<Button onclick={() => goto(resolve('/editor'))}>
 					<FilePlus class="size-4" />
 					New Document
@@ -254,6 +313,7 @@
 											<a href={resolve(`/editor/${doc.id}`)} class="hover:underline"
 												>{doc.name || UNTITLED}</a
 											>
+											<DesignIdChip id={doc.id} class="ml-1 hidden font-normal sm:inline" />
 										</td>
 										<td class="hidden px-3 py-1.5 md:table-cell">
 											{#if meta}
@@ -323,7 +383,7 @@
 									</h3>
 									<div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
 										<span>Modified: {formatDate(doc.lastModified)}</span>
-										<span class="font-mono">ID: {doc.id.slice(0, 8)}…</span>
+										<span class="flex items-center">ID <DesignIdChip id={doc.id} /></span>
 									</div>
 									{#if meta}
 										<div

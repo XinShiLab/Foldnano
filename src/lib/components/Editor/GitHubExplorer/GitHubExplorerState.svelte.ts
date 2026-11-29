@@ -1,5 +1,6 @@
 import { pushState } from '$app/navigation';
-import { toast } from 'svelte-sonner';
+import { stringifyDesignFile } from '$lib/model/documentFormat';
+import { notify } from '$lib/notifications/notify.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { githubMetadataStore } from '$lib/services/storage';
 import { githubStorageProvider } from '$lib/services/storage/providers/GitHubStorageProvider';
@@ -12,8 +13,14 @@ import {
 } from '$lib/services/github/api';
 import type { EditorDocumentSession } from '../context/EditorDocumentSession.svelte';
 import type { FileNode, ChangeEntry } from './types';
-import { buildTree, mergeLocalOnly, treeHasPath, collectPaths } from './treeUtils';
-import { FN_JSON_EXT, fileStem, isRenamableFile, validateFileStem } from './fileNaming';
+import { buildTree, mergeLocalOnly, collectPaths } from './treeUtils';
+import { FN_JSON_EXT, fileStem, isRenamableFile } from './fileNaming';
+import {
+	findPathClash,
+	fnJsonPathFor,
+	normalizeDesignName,
+	validateDesignName,
+} from '$lib/model/io/designFileName';
 import { summarizeCommitAll, type CommitAllResult, type CommitSummary } from './commitSummary';
 import {
 	loadLocalOnlyEntries,
@@ -162,7 +169,7 @@ export class GitHubExplorerState {
 
 	private async loadPersistedDocumentText(docId: string): Promise<string | null> {
 		const snapshot = await this.session.storageManager.loadDocument(docId);
-		return snapshot ? JSON.stringify(snapshot, null, 2) : null;
+		return snapshot ? stringifyDesignFile(snapshot, 2) : null;
 	}
 
 	// --- Tree ---
@@ -206,18 +213,20 @@ export class GitHubExplorerState {
 		this.beginLoadingFile(node.path);
 		this.error = '';
 		try {
-			const ok = await this.session.loadDocumentFromGitHub(
+			const result = await this.session.loadDocumentFromGitHub(
 				repoCtx.owner,
 				repoCtx.repo,
 				node.path,
 				repoCtx.branch
 			);
-			if (ok) {
+			if (result === 'loaded') {
 				this.localCachedPaths = githubMetadataStore.getLocalCachedPaths(
 					repoCtx.owner,
 					repoCtx.repo
 				);
-			} else {
+				// Opening may add a renamed copy as an uncommitted file, or move a design to a new id.
+				this.localOnlyNodes = entriesToNodes(loadLocalOnlyEntries(repoCtx));
+			} else if (result === 'failed') {
 				this.error = `Failed to load ${node.name}`;
 			}
 		} catch (e) {
@@ -306,16 +315,11 @@ export class GitHubExplorerState {
 			}
 
 			// Legacy cadnano JSON: check for fn.json conflict, then signal import dialog.
-			const fnPath = node.path.replace(
-				/\.cadnano\.json$|\.fn\.json$|\.cweb\.json$|\.json$/,
-				'.fn.json'
-			);
-			const fnName = fnPath.split('/').pop()!;
-			if (
-				treeHasPath(this.fileTree, fnPath) ||
-				this.localOnlyNodes.some((n) => n.path === fnPath)
-			) {
-				toast.warning(
+			const fnPath = fnJsonPathFor(node.path);
+			const fnClash = this.findPathClash(fnPath);
+			if (fnClash) {
+				const fnName = fnClash.split('/').pop()!;
+				notify.warning(
 					`"${node.name}" cannot be opened: "${fnName}" already exists in the same folder. Please rename one of the two files first.`
 				);
 				return;
@@ -377,10 +381,17 @@ export class GitHubExplorerState {
 		return null;
 	}
 
+	/** A file or folder in the tree (or pending deletion) at `path`, ignoring case, other than `ownPath`. */
+	findPathClash(path: string, ownPath?: string): string | null {
+		const paths = collectPaths(this.fileTree);
+		for (const p of this.pendingDeletedNodes.keys()) paths.add(p);
+		return findPathClash(paths, path, ownPath);
+	}
+
 	requestRename(node: FileNode): void {
 		const blocked = this.renameBlockReason(node);
 		if (blocked) {
-			toast.error(blocked);
+			notify.error(blocked);
 			return;
 		}
 		this.renamingPath = node.path;
@@ -393,14 +404,14 @@ export class GitHubExplorerState {
 
 		const blocked = this.renameBlockReason(node);
 		if (blocked) {
-			toast.error(blocked);
+			notify.error(blocked);
 			return;
 		}
 
-		const stem = newStem.trim();
-		const invalid = validateFileStem(stem);
+		const stem = normalizeDesignName(newStem);
+		const invalid = validateDesignName(stem);
 		if (invalid) {
-			toast.error(invalid);
+			notify.error(invalid);
 			return;
 		}
 
@@ -408,8 +419,9 @@ export class GitHubExplorerState {
 		if (newName === node.name) return;
 		const newPath = node.path.slice(0, node.path.length - node.name.length) + newName;
 
-		if (treeHasPath(this.fileTree, newPath) || this.pendingDeletedNodes.has(newPath)) {
-			toast.error(`"${newName}" already exists in this folder.`);
+		const clash = this.findPathClash(newPath, node.path);
+		if (clash) {
+			notify.error(`"${clash.split('/').pop()}" already exists in this folder.`);
 			return;
 		}
 
@@ -421,7 +433,7 @@ export class GitHubExplorerState {
 				await this.fetchTree();
 			}
 		} catch (e) {
-			toast.error(`Failed to rename "${node.name}": ${(e as Error).message}`);
+			notify.error(`Failed to rename "${node.name}": ${(e as Error).message}`);
 			await this.fetchTree();
 		}
 	}
@@ -482,7 +494,7 @@ export class GitHubExplorerState {
 		if (session.currentFileMetadata?.path === node.path) {
 			session.applyExternalCurrentFileRename(node.path, newPath, { clearSha: true });
 		}
-		toast.success(`Renamed to ${newPath.split('/').pop()}`);
+		notify.success(`Renamed to ${newPath.split('/').pop()}`, { history: true });
 	}
 
 	// --- Delete ---
@@ -512,7 +524,7 @@ export class GitHubExplorerState {
 			githubMetadataStore.getFileMetadata(docId)?.sha ??
 			(docId === session.currentDoc.id ? session.currentFileMetadata?.sha : null) ??
 			node.sha;
-		toast.success(`Committed "${node.name}" before deletion`);
+		notify.success(`Committed "${node.name}" before deletion`, { history: true });
 		return updatedSha;
 	}
 
@@ -575,7 +587,7 @@ export class GitHubExplorerState {
 				try {
 					deleteSha = await this.commitFileBeforeDelete(node);
 				} catch {
-					toast.error(`Failed to commit "${node.name}" — deletion cancelled`);
+					notify.error(`Failed to commit "${node.name}" — deletion cancelled`);
 					return;
 				}
 			}
@@ -603,7 +615,9 @@ export class GitHubExplorerState {
 		}
 
 		this.uiState.activeGitHubTab = 'changes';
-		toast.info(`"${node.name}" staged for deletion — commit to delete from GitHub`);
+		notify.info(`"${node.name}" staged for deletion — commit to delete from GitHub`, {
+			history: true,
+		});
 	}
 
 	// --- Download ---
@@ -643,7 +657,8 @@ export class GitHubExplorerState {
 
 	async handleCreateBranch(branchName: string): Promise<void> {
 		await this.session.createAndSwitchBranch(branchName);
-		toast.success(`Switched to new branch "${branchName}"`, {
+		notify.success(`Switched to new branch "${branchName}"`, {
+			history: true,
 			description: 'You can now commit to this branch.',
 		});
 	}
@@ -744,9 +759,9 @@ export class GitHubExplorerState {
 
 		const summary = summarizeCommitAll(result);
 		if (summary.kind === 'success') {
-			toast.success(summary.title, { description: message });
+			notify.success(summary.title, { history: true, description: message });
 		} else {
-			const show = summary.kind === 'partial' ? toast.warning : toast.error;
+			const show = summary.kind === 'partial' ? notify.warning : notify.error;
 			show(summary.title, { description: summary.details.join('\n') });
 		}
 		return summary;
@@ -770,12 +785,14 @@ export class GitHubExplorerState {
 					repoCtx!.repo
 				);
 				if (reason === 'before_discard') {
-					toast.success(`Discarded local changes to "${currentFileMeta.path}"`, {
+					notify.success(`Discarded local changes to "${currentFileMeta.path}"`, {
+						history: true,
 						description:
 							'Your version is kept in Backups (last 5 only). Download it there if you need it.',
 					});
 				} else {
-					toast.success('Pulled latest version', {
+					notify.success('Pulled latest version', {
+						history: true,
 						description: `${currentFileMeta.path} updated from ${currentFileMeta.branch}`,
 					});
 				}
@@ -808,7 +825,7 @@ export class GitHubExplorerState {
 		if (entry.kind === 'deleted') {
 			this.pendingDeletedNodes.delete(entry.path);
 			await this.fetchTree();
-			toast.success(`Deletion of "${entry.name}" cancelled`);
+			notify.success(`Deletion of "${entry.name}" cancelled`, { history: true });
 			return;
 		}
 
@@ -825,7 +842,7 @@ export class GitHubExplorerState {
 					session.resetToBlankDocument();
 				}
 			}
-			toast.success(`Discarded "${entry.name}"`);
+			notify.success(`Discarded "${entry.name}"`, { history: true });
 			return;
 		}
 
@@ -844,7 +861,8 @@ export class GitHubExplorerState {
 				repoCtx!.owner,
 				repoCtx!.repo
 			);
-			toast.success(`Discarded local changes to "${entry.name}"`, {
+			notify.success(`Discarded local changes to "${entry.name}"`, {
+				history: true,
 				description:
 					'Your version is kept in Backups (last 5 only). Download it there if you need it.',
 			});

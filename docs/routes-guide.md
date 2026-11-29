@@ -6,6 +6,8 @@ covers:
   - src/lib/server/**
   - src/lib/remote/**
   - src/lib/components/PrivacyNotice.svelte
+  - src/lib/components/NoticeStack.svelte
+  - src/lib/notices/**
   - src/lib/browserSupport.ts
 ---
 
@@ -25,6 +27,7 @@ SvelteKit route map for the editor. The runtime working copy lives in **IndexedD
 | `/oligos/diff`              | `src/routes/oligos/diff/+page.*`    | Local saved-document oligo report diff          |
 | `/toc`                      | `src/routes/toc/+page.svelte`       | Saved-documents list (sort, source filter)      |
 | `/privacy`                  | `src/routes/privacy/+page.svelte`   | Privacy notice — cookies/storage inventory      |
+| `/support`                  | `src/routes/support/+page.svelte`   | Support asks; map of labs and visitor countries |
 | `/docs`, `/docs/[...slug]`  | `src/routes/docs/**`                | Doc site (user guide, plugin dev, contributors) |
 | `/testpage`                 | `src/routes/testpage/+page.svelte`  | Internal dev/debug                              |
 | `/api/auth/github`          | …                                   | GitHub OAuth init (optional `returnTo`)         |
@@ -32,7 +35,9 @@ SvelteKit route map for the editor. The runtime working copy lives in **IndexedD
 | `/api/auth/github/install`  | …                                   | GitHub App install/configure redirect           |
 | `/api/auth/github/logout`   | …                                   | Clears auth cookie                              |
 | `/api/auth/github/status`   | …                                   | `{ authenticated, user }`                       |
+| `/api/time`                 | …                                   | `{ now }` server clock for download stamps      |
 | `/api/github/repos`         | …                                   | List repos                                      |
+| `/api/github/repo`          | …                                   | One repo's metadata (default branch)            |
 | `/api/github/contents`      | …                                   | GET / PUT / DELETE file (proxy)                 |
 | `/api/github/trees`         | …                                   | Repo tree                                       |
 | `/api/github/branches`      | …                                   | List / create branches                          |
@@ -52,9 +57,11 @@ Inside `Editor.svelte`:
 ## Oligo Report Routes
 
 `/oligos/[docId]` loads the saved document snapshot from IndexedDB and renders an
-oligo table for `document.parts[0]`. This mirrors the editor's current one-part
-working assumption; multi-part selection will be added with the broader editor
-multi-part workflow.
+oligo table for one Part: the first, or the one picked in the Part selector shown
+when the design has several. The all-Parts CSV download shows whenever
+`documentNeedsQuantities` (several Parts, or one placed more than once). The diff
+page (`/oligos/diff`) compares one Part per side: the first, or the one picked in
+that side's Part selector.
 
 Circular oligos are shown for inspection with `Circular` endpoint labels and
 segment positions, but the `Download CSV` action still uses the strict sequence
@@ -62,7 +69,8 @@ CSV exporter and rejects circular oligos.
 
 `/oligos/diff` compares two local saved documents by each oligo's canonical
 5'→3' segment endpoint signature. The table-facing `OligoKey` is a short stable
-hash of that signature, not the persisted oligo UUID.
+hash of that signature, not the persisted oligo UUID. Oligo names are only a
+compared column (a rename shows as changed); they never drive matching.
 
 ## Loading a Design from an External URL
 
@@ -71,6 +79,10 @@ The editor accepts a `?url=` query parameter to fetch and open a design file hos
 ```
 /editor?url=https://example.com/my_design.cadnano.json
 ```
+
+An optional `&lattice=honeycomb|square` settles a cadnano file whose length fits both lattices,
+so a shared link opens without asking; without it the editor asks (see `cadnano-import.md` §
+Lattice detection). An unrecognised value, or one the file's crossovers contradict, is an error.
 
 ### State machine
 
@@ -116,7 +128,7 @@ The editor accepts a `?url=` query parameter to fetch and open a design file hos
 
 ## Saved Documents (`/toc`)
 
-Lists every IndexedDB working copy. Sort, source filter (All / Local / GitHub; "GitHub" means the doc has `GitHubFileMetadata`) and layout (cards / compact table) live in the URL query (`sort`, `source`, `view`), not in component state, because runtime `localStorage` is off-limits and this keeps a chosen view across reloads and bookmarks. Defaults are omitted from the URL. Changes use `goto(..., { replaceState: true })` so toggling doesn't pile up history entries. Sorting/filtering is client-side over the metadata already loaded; `getDocumentList()` returns rows in primary-key (UUID) order, so the page must always sort.
+Lists every IndexedDB working copy. Sort, source filter (All / Local / GitHub; "GitHub" means the doc has `GitHubFileMetadata`) and layout (cards / compact table) live in the URL query (`sort`, `source`, `view`), not in component state, because runtime `localStorage` is off-limits and this keeps a chosen view across reloads and bookmarks. Defaults are omitted from the URL. Changes use `goto(..., { replaceState: true })` so toggling doesn't pile up history entries. Sorting/filtering is client-side over the metadata already loaded; `getDocumentList()` returns rows in primary-key (UUID) order, so the page must always sort. **Download All** zips every saved design (see `storage-architecture.md` § Exporting All Designs).
 
 ## Multi-Tab Coordination
 
@@ -133,13 +145,16 @@ the event leaves the browser, so no document ID reaches analytics.
 
 ## Preference Cookies
 
-The root `+layout.server.ts` reads two dismissal cookies for every route: the privacy notice
+The root `+layout.server.ts` reads the dismissal cookies for every route: the privacy notice
 (`src/lib/server/privacyNotice.ts`, set by the `dismissPrivacyNotice` remote form) and the
 editor's first-visit workspace help (`src/lib/server/workspaceHelp.ts`, set by the
 `markWorkspaceHelpSeen` remote command; see `workspace-help.md`), and the editor's
 Chromium-browser notice (`src/lib/server/browserNotice.ts`, set by the `dismissBrowserNotice`
 remote command; shown only when `isChromiumBrowser()` in `src/lib/browserSupport.ts` is false,
-which is every browser without `navigator.userAgentData`). All are httpOnly and versioned. Every new cookie must be added to the storage table in `src/routes/privacy/+page.svelte`.
+which is every browser without `navigator.userAgentData`). All are httpOnly and versioned. It also
+reads the two What's New watermarks, `foldnano_announcement` and `foldnano_whats_new`
+(`src/lib/server/announcements.ts`, set by the `markAnnouncementSeen` / `markWhatsNewSeen`
+commands); these hold the newest id seen rather than a version (see `whats-new.md`). Every new cookie must be added to the storage table in `src/routes/privacy/+page.svelte`.
 
 A remote `form` whose `submit()` is awaited without `.updates(...)` calls `invalidateAll()` on
 success, re-running every load function. `PrivacyNotice` therefore calls `submit().updates()`
@@ -147,6 +162,27 @@ success, re-running every load function. `PrivacyNotice` therefore calls `submit
 `command`, which never invalidates. The editor pages also derive the `browser && alphaAccessGranted`
 boolean before the dynamic `import()` of `Editor.svelte`, so a load-data refresh can't remount the
 editor and drop the in-memory design.
+
+## Notice stack
+
+Messages for the user (privacy notice, announcements) all appear bottom right, in `NoticeStack`
+mounted by the root `+layout.svelte`. The stack owns the fixed position; its cards don't position
+themselves. `flex-col-reverse` puts the first card (the privacy notice) in the corner and later
+ones above it. A page hands a card to the stack by setting a snippet on `noticeStack`
+(`src/lib/notices/noticeStack.svelte.ts`) and clearing it in its effect teardown, so the layout
+never imports page state. Tab status (non-owner tab, browser notice) stays in the editor's
+top-center banner stack instead.
+
+## Access gate
+
+`/`, `/docs`, `/editor`, `/oligos` and the doc text routes (`llms*.txt`, per-page `.md`, `/docs/search-index.json`; see `doc-site.md`) sit behind an optional beta access
+gate. Every check goes through `hasAlphaAccess` (`src/lib/server/alphaAccess.ts`): page loads
+via `alphaAccessLoad`, which feeds `AlphaAccessGate`, and the text routes directly. The switch is
+the `ALPHA_ACCESS_CODE` environment variable: unset or empty opens the app to everyone (the
+hosted beta for reviewers, self-hosting); one or more comma-separated codes turn the gate on. On
+Vercel, scoping the variable to Preview keeps internal preview builds gated while Production stays
+open. Keep the gate code in place while it is off, and add new protected routes through
+`hasAlphaAccess` rather than a separate check.
 
 ## API Proxy Boundary
 

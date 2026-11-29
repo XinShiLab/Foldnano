@@ -2,7 +2,12 @@ import type { TemporalPartInfo } from '$lib/components/Editor/context/types';
 import type { SegmentEnd } from '$lib/model/Oligo';
 import type { ViewContext } from '$lib/canvasEditor/core/views';
 import type { HandlerInstance, WorldPt, WorldRect } from '../../types';
-import { allowedByUserFilter, isDefined } from '../selectUtils';
+import {
+	allowedByUserFilter,
+	filterEndsByStrandType,
+	isDefined,
+	strandCategoryOf,
+} from '../selectUtils';
 import { clearAllTempParts, removeTempPartsByType } from './drawTempPartsOps';
 import { parseEndSelectId, rectFrom } from './utils';
 
@@ -27,14 +32,13 @@ function showMarquee(ctx: ViewContext, r: WorldRect) {
 	m.props.visible = true;
 }
 export function hideMarquee(ctx: ViewContext) {
-	// ensureMarquee(ctx).props.visible = false;
 	removeTempPartsByType(ctx, 'Marquee');
 }
 
 /**  rules to include and potentially add more ends to selection (Selection only holds Ends)
  * if 'SEGMENT' is in filter, select all ends of the segments of selected ends,
  * if 'OLIGO' is in filter, select all ends of the oligos of selected ends,
- * if 'SCAF' or 'STAP' is in filter, only select ends that belong to segments that belong to oligos with isScaffold property is true
+ * only ends whose oligo type ('SCAF' = isScaffold, 'STAP' = not) is in filter are kept
  * if 'XOVER' is in filter, select all ends connected by crossovers to selected ends (check end's .connectedEnd)
  * if only 'END' is in filter, only select free ends (isFree === true)*/
 function fromHitsCandsToSelectedEnds(
@@ -47,6 +51,7 @@ function fromHitsCandsToSelectedEnds(
 		if (!segment) return;
 		const end = isThreePrime ? segment.threePrime : segment.fivePrime;
 		if (!end) return;
+		if (!ctx.strandCtx.selectionFilter.has(strandCategoryOf(end))) return;
 
 		// if only 'END' is in filter, only select free ends
 		if (allowedByUserFilter('END', () => ctx.strandCtx.selectionFilter)) {
@@ -78,7 +83,7 @@ function fromHitsCandsToSelectedEnds(
 			}
 		}
 	});
-	return endsToSelect;
+	return filterEndsByStrandType(endsToSelect, ctx.strandCtx.selectionFilter);
 }
 
 export function createEmptyHandler(): HandlerInstance {
@@ -103,7 +108,7 @@ export function createEmptyHandler(): HandlerInstance {
 
 		move(evt, ctx) {
 			const rsp = ctx.hit.hitRsp(ctx.camera.toWorld(evt.clientX, evt.clientY));
-			if (!rsp) ctx.strandCtx.footnote = 'nothing';
+			if (!rsp) ctx.strandCtx.footnote = '';
 			if (!downWorld) return true;
 			const curWorld = ctx.camera.toWorld(evt.clientX, evt.clientY);
 			const w = Math.abs(curWorld.x - downWorld.x);
@@ -119,14 +124,12 @@ export function createEmptyHandler(): HandlerInstance {
 
 		up(evt, ctx) {
 			const upWorld = ctx.camera.toWorld(evt.clientX, evt.clientY);
-			// const selection = ctx.strandCtx.selected;
 			if (isMarquee && downWorld) {
 				// commit marquee selection
 				const rect = rectFrom(downWorld, upWorld);
 				const cands = ctx.hit.queryRect(rect);
 				const ends = cands.filter((h) => h.kind === 'END');
 				const endIds = ends.map((h) => h.id).filter(isDefined);
-				// ctx.selection.set(endIds);
 				const parsedEndsInfo = endIds.map((id) => parseEndSelectId(id)).filter(isDefined);
 				const selectedEnds = fromHitsCandsToSelectedEnds(parsedEndsInfo, ctx);
 				if (!evt.shiftKey) {
@@ -149,7 +152,10 @@ export function createEmptyHandler(): HandlerInstance {
 			return true;
 		},
 
-		// contextmenu handler removed - now handled by ContextMenuBehavior
+		cancel(_evt, ctx) {
+			hideMarquee(ctx);
+			return true;
+		},
 
 		reset() {
 			isMarquee = false;

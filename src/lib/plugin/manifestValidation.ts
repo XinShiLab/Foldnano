@@ -6,6 +6,7 @@
  */
 
 import type {
+	PluginCitation,
 	PluginFieldDef,
 	PluginManifest,
 	PluginParamDef,
@@ -15,6 +16,7 @@ import type {
 } from './types';
 import { isStepAligned, normalizeSelectOptions, stepBase } from './fieldValidation';
 import { validateNetwork } from './networkPolicy';
+import { tagKey } from './pluginTags';
 
 /**
  * Manifest schema version this app reads and writes. Bump it (and publish
@@ -22,7 +24,7 @@ import { validateNetwork } from './networkPolicy';
  * meaning changes, so older apps refuse newer manifests instead of ignoring
  * what they don't understand. See docs/python-plugin-system.md § Manifest versioning.
  */
-export const MANIFEST_SCHEMA_VERSION = 1;
+export const MANIFEST_SCHEMA_VERSION = 2;
 
 /** Top-level fields a v1 manifest may contain, besides `x-`-prefixed extensions. */
 export const MANIFEST_V1_FIELDS: readonly string[] = [
@@ -41,6 +43,30 @@ export const MANIFEST_V1_FIELDS: readonly string[] = [
 	'parameters',
 	'sidePanel',
 ];
+
+/** v2 adds `icon`, `citations`, `tags` and the credit fields. The objects shared with v1 are unchanged. */
+export const MANIFEST_V2_FIELDS: readonly string[] = [
+	...MANIFEST_V1_FIELDS,
+	'icon',
+	'citations',
+	'tags',
+	'authors',
+	'maintainers',
+	'license',
+	'repository',
+	'upstream',
+];
+
+/** Fields allowed in an entry of `authors` or `maintainers`. */
+export const MANIFEST_PERSON_FIELDS: readonly string[] = ['name', 'url'];
+
+/** Fields allowed in an entry of `citations`. */
+export const MANIFEST_CITATION_FIELDS: readonly string[] = ['text', 'doi', 'url'];
+
+/** Top-level fields a manifest of `schemaVersion` may contain. */
+export function manifestFieldsFor(schemaVersion: number): readonly string[] {
+	return schemaVersion >= 2 ? MANIFEST_V2_FIELDS : MANIFEST_V1_FIELDS;
+}
 
 /** Fields allowed inside nested v1 objects (no `x-` extensions below the top level). */
 export const MANIFEST_V1_NESTED_FIELDS = {
@@ -109,7 +135,12 @@ function validateSchemaVersion(m: Record<string, unknown>): void {
 		);
 }
 
-export const INSTALLABLE_FORMATS = ['cadnano_json', 'foldnano_json', 'foldnano_mini'] as const;
+export const INSTALLABLE_FORMATS = ['cadnano_json', 'foldnano_json', 'foldnano_edit'] as const;
+
+/** A manifest with the old format name read as `foldnano_edit`. */
+export function withCurrentFormat<T extends { format?: unknown }>(manifest: T): T {
+	return manifest.format === 'foldnano_mini' ? { ...manifest, format: 'foldnano_edit' } : manifest;
+}
 
 /**
  * When non-null, non-wheel requirements must appear in this list.
@@ -233,13 +264,133 @@ export const PLUGIN_ID_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
 export const PLUGIN_VERSION_PATTERN =
 	/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 
+/** A relative path inside the zip ending in .svg; no segment may start with "." (so no ".."). */
+export const PLUGIN_ICON_PATH_PATTERN =
+	/^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.svg$/;
+
+export const MAX_PLUGIN_CITATIONS = 10;
+export const MAX_PLUGIN_CITATION_TEXT_LENGTH = 500;
+export const PLUGIN_CITATION_DOI_PATTERN = /^10\.\d{4,9}\/\S+$/;
+/** The only links a manifest may hold (citations, credits); never another scheme. */
+export const PLUGIN_HTTPS_URL_PATTERN = /^https:\/\/[^\s/]\S*$/;
+
+export const MAX_PLUGIN_PEOPLE = 10;
+export const MAX_PLUGIN_PERSON_NAME_LENGTH = 100;
+/** An SPDX id or expression such as "MIT" or "MIT AND BSD-3-Clause"; shape only, not the SPDX list. */
+export const PLUGIN_LICENSE_PATTERN = /^(?=.{1,100}$)[A-Za-z0-9.+()-]+(?: [A-Za-z0-9.+()-]+)*$/;
+
+/** Where a citation links to, or null when it has no valid link. Only ever an https:// address. */
+export function citationLink(citation: PluginCitation): { href: string; label: string } | null {
+	if (citation.doi) {
+		const path = citation.doi.split('/').map(encodeURIComponent).join('/');
+		return { href: `https://doi.org/${path}`, label: `doi.org/${citation.doi}` };
+	}
+	if (citation.url && PLUGIN_HTTPS_URL_PATTERN.test(citation.url))
+		return { href: citation.url, label: citation.url.slice('https://'.length) };
+	return null;
+}
+
+export const MAX_PLUGIN_TAGS = 10;
+/** Letters and digits, words joined by single hyphens, at most 32 characters. Case is kept for display. */
+export const PLUGIN_TAG_PATTERN = /^(?=.{1,32}$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+
+function validateTags(raw: unknown): void {
+	if (!Array.isArray(raw)) throw new Error('"tags" must be an array of strings');
+	if (raw.length > MAX_PLUGIN_TAGS)
+		throw new Error(`"tags" can list at most ${MAX_PLUGIN_TAGS} tags`);
+	for (const tag of raw as unknown[]) {
+		if (typeof tag !== 'string' || !PLUGIN_TAG_PATTERN.test(tag))
+			throw new Error(
+				`Each tag must be letters and digits, words joined by hyphens, at most 32 characters, e.g. "auto-staple" (got ${JSON.stringify(tag)})`
+			);
+	}
+	if (new Set((raw as string[]).map(tagKey)).size !== raw.length)
+		throw new Error('"tags" must not repeat a tag (ignoring case)');
+}
+
+function validatePeople(raw: unknown, field: 'authors' | 'maintainers'): void {
+	if (!Array.isArray(raw)) throw new Error(`"${field}" must be an array`);
+	if (raw.length > MAX_PLUGIN_PEOPLE)
+		throw new Error(`"${field}" can list at most ${MAX_PLUGIN_PEOPLE} people`);
+	for (const entry of raw as unknown[]) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+			throw new Error(`Each entry of "${field}" must be an object with a "name" field`);
+		const p = entry as Record<string, unknown>;
+		rejectUnknownFields(p, MANIFEST_PERSON_FIELDS, `an entry of "${field}"`);
+		if (typeof p.name !== 'string' || !p.name.trim())
+			throw new Error(`Each entry of "${field}" must have a non-empty string "name" field`);
+		if (p.name.length > MAX_PLUGIN_PERSON_NAME_LENGTH)
+			throw new Error(
+				`A name in "${field}" can be at most ${MAX_PLUGIN_PERSON_NAME_LENGTH} characters`
+			);
+		if (p.url !== undefined && (typeof p.url !== 'string' || !PLUGIN_HTTPS_URL_PATTERN.test(p.url)))
+			throw new Error(
+				`A "url" in "${field}" must start with https:// (got ${JSON.stringify(p.url)})`
+			);
+	}
+}
+
+function validateCredits(m: Record<string, unknown>): void {
+	if (m.authors !== undefined) validatePeople(m.authors, 'authors');
+	if (m.maintainers !== undefined) validatePeople(m.maintainers, 'maintainers');
+	if (
+		m.license !== undefined &&
+		(typeof m.license !== 'string' || !PLUGIN_LICENSE_PATTERN.test(m.license))
+	)
+		throw new Error(
+			`"license" must be an SPDX license id or expression, e.g. "MIT" or "GPL-3.0-only" (got ${JSON.stringify(m.license)})`
+		);
+	for (const field of ['repository', 'upstream'] as const) {
+		const url = m[field];
+		if (url !== undefined && (typeof url !== 'string' || !PLUGIN_HTTPS_URL_PATTERN.test(url)))
+			throw new Error(`"${field}" must start with https:// (got ${JSON.stringify(url)})`);
+	}
+}
+
+function validateCitations(raw: unknown): void {
+	if (!Array.isArray(raw)) throw new Error('"citations" must be an array');
+	if (raw.length > MAX_PLUGIN_CITATIONS)
+		throw new Error(`"citations" can list at most ${MAX_PLUGIN_CITATIONS} references`);
+	for (const entry of raw as unknown[]) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+			throw new Error('Each entry of "citations" must be an object with a "text" field');
+		const c = entry as Record<string, unknown>;
+		rejectUnknownFields(c, MANIFEST_CITATION_FIELDS, 'an entry of "citations"');
+		if (typeof c.text !== 'string' || !c.text.trim())
+			throw new Error('Each entry of "citations" must have a non-empty string "text" field');
+		if (c.text.length > MAX_PLUGIN_CITATION_TEXT_LENGTH)
+			throw new Error(
+				`A citation's "text" can be at most ${MAX_PLUGIN_CITATION_TEXT_LENGTH} characters`
+			);
+		if (c.doi !== undefined && c.url !== undefined)
+			throw new Error('A citation can set "doi" or "url", not both');
+		if (
+			c.doi !== undefined &&
+			(typeof c.doi !== 'string' || !PLUGIN_CITATION_DOI_PATTERN.test(c.doi))
+		)
+			throw new Error(
+				`Citation "doi" must be a bare DOI such as "10.1073/pnas.2406769121", without "https://doi.org/" (got ${JSON.stringify(c.doi)})`
+			);
+		if (c.url !== undefined && (typeof c.url !== 'string' || !PLUGIN_HTTPS_URL_PATTERN.test(c.url)))
+			throw new Error(`Citation "url" must start with https:// (got ${JSON.stringify(c.url)})`);
+	}
+}
+
 export function validateManifest(raw: unknown, { allowNoEntrypoint = false } = {}): PluginManifest {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw))
 		throw new Error('Manifest must be a JSON object');
-	const m = raw as Record<string, unknown>;
+	const m = withCurrentFormat(raw as Record<string, unknown>);
 
 	validateSchemaVersion(m);
-	rejectUnknownFields(m, MANIFEST_V1_FIELDS, 'the manifest', true);
+	const schemaVersion = (m.schemaVersion as number | undefined) ?? DEFAULT_MANIFEST_SCHEMA_VERSION;
+	if (schemaVersion < 2) {
+		const v2Field = MANIFEST_V2_FIELDS.find(
+			(f) => !MANIFEST_V1_FIELDS.includes(f) && m[f] !== undefined
+		);
+		if (v2Field)
+			throw new Error(`"${v2Field}" needs "schemaVersion": 2 (or later) in the manifest`);
+	}
+	rejectUnknownFields(m, manifestFieldsFor(schemaVersion), 'the manifest', true);
 	if (m.$schema !== undefined && typeof m.$schema !== 'string')
 		throw new Error('"$schema" must be a string');
 
@@ -265,12 +416,12 @@ export function validateManifest(raw: unknown, { allowNoEntrypoint = false } = {
 
 	const fmt = m.format as string;
 	const strategy = m.applyStrategy as string;
-	if (fmt === 'foldnano_mini' && !REPLAY_STRATEGIES.has(strategy) && strategy !== 'previewOnly')
+	if (fmt === 'foldnano_edit' && !REPLAY_STRATEGIES.has(strategy) && strategy !== 'previewOnly')
 		throw new Error(
-			`format "foldnano_mini" requires applyStrategy to be replayMutationLog, replayMutationLogInRegion, or previewOnly (got "${strategy}")`
+			`format "foldnano_edit" requires applyStrategy to be replayMutationLog, replayMutationLogInRegion, or previewOnly (got "${strategy}")`
 		);
-	if (fmt !== 'foldnano_mini' && REPLAY_STRATEGIES.has(strategy))
-		throw new Error(`applyStrategy "${strategy}" requires format "foldnano_mini" (got "${fmt}")`);
+	if (fmt !== 'foldnano_edit' && REPLAY_STRATEGIES.has(strategy))
+		throw new Error(`applyStrategy "${strategy}" requires format "foldnano_edit" (got "${fmt}")`);
 	if (
 		fmt === 'cadnano_json' &&
 		strategy !== 'previewOnly' &&
@@ -373,6 +524,21 @@ export function validateManifest(raw: unknown, { allowNoEntrypoint = false } = {
 	}
 
 	if (m.network !== undefined) validateNetwork(m.network);
+
+	if (m.icon !== undefined) {
+		if (typeof m.icon !== 'string' || !PLUGIN_ICON_PATH_PATTERN.test(m.icon))
+			throw new Error(
+				`"icon" must be the path of an .svg file inside the plugin zip, e.g. "icon.svg" (got ${JSON.stringify(m.icon)})`
+			);
+		if (isRuntimeCodeManifest(m as { sidePanel?: { codeEditor?: { execution?: string } } }))
+			throw new Error('"icon" needs a packaged plugin zip; code-editor plugins can\'t bundle one');
+	}
+
+	if (m.citations !== undefined) validateCitations(m.citations);
+
+	if (m.tags !== undefined) validateTags(m.tags);
+
+	validateCredits(m);
 
 	if (m.parameters !== undefined) {
 		if (!Array.isArray(m.parameters)) throw new Error('"parameters" must be an array');
@@ -552,7 +718,7 @@ export function looksLikePluginManifest(raw: Record<string, unknown>): boolean {
 		typeof raw.id === 'string' &&
 		typeof raw.name === 'string' &&
 		typeof raw.version === 'string' &&
-		(INSTALLABLE_FORMATS as readonly string[]).includes(raw.format as string) &&
+		(INSTALLABLE_FORMATS as readonly string[]).includes(withCurrentFormat(raw).format as string) &&
 		(VALID_STRATEGIES as readonly string[]).includes(raw.applyStrategy as string)
 	);
 }

@@ -5,34 +5,22 @@
 	import Crossover from './crossover';
 
 	import { getDimensionContext } from './drawingContext';
-	import type Oligo from '../../../model/Oligo';
 	import { getEditorViewContext } from '../context/EditorViewContext.svelte';
+	import { isOligoHighlighted, type OligoHighlight } from '../context/oligoHighlight';
 
 	interface Props {
 		part: Part;
-		// activeAreaAround: { rowIdx: number; bpIdx: number };
 	}
 
 	let { part }: Props = $props();
 	const d = getDimensionContext();
 	const { dimensions } = d;
 
-	// let highlightTypes  = getHighlightContext();
 	const editorViewContext = getEditorViewContext();
-	let highlightTypes = $derived(editorViewContext.strandViewContext.highlightContext);
-
-	const isOligoHighlighted = (oligo: Oligo) => {
-		if (highlightTypes.scaffold === true && oligo.isScaffold) return true;
-		if (highlightTypes.circular_strand === true && oligo.isCircular) return true;
-		if (highlightTypes.longer_than_90 === true && oligo.length > 90) return true;
-		if (highlightTypes.shorter_than_15 === true && oligo.length < 15) return true;
-		if (
-			highlightTypes.modification_site === true &&
-			Array.from(oligo.allEnds).some((end) => end.modification !== null)
-		)
-			return true;
-		return false;
-	};
+	const highlight: OligoHighlight = $derived({
+		flags: editorViewContext.strandViewContext.highlightContext,
+		lengthLimits: editorViewContext.strandViewContext.oligoLengthLimits,
+	});
 </script>
 
 <!-- @component
@@ -43,7 +31,7 @@
 
 <Group listening={false}>
 	{#each part.oligos as oligo (oligo.id)}
-		{#if isOligoHighlighted(oligo)}
+		{#if isOligoHighlighted(oligo, highlight)}
 			{#each oligo.segments as segment (segment.id)}
 				{@const segmentRow = d.getDisplayRowForVh(segment.inVirtualHelix.id)}
 				{#if segmentRow !== null}

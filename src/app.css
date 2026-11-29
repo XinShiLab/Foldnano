@@ -168,6 +168,13 @@
 	html {
 		@apply font-sans;
 	}
+	/* Editor chrome is select-none; older Safari stops text entry in fields under it. */
+	input,
+	textarea,
+	[contenteditable]:not([contenteditable='false']) {
+		-webkit-user-select: text;
+		user-select: text;
+	}
 	/* Opt-in so full-viewport pages (editor, landing) don't get an empty gutter
 	   stripe; scrolling pages opt in to keep centered content from shifting. */
 	html:has([data-stable-gutter]) {
@@ -177,6 +184,30 @@
 
 /* Shiki code blocks: inline background-color from github-dark theme
    takes precedence over prose's var(--tw-prose-pre-bg) */
+
+/* Inline code as a pill instead of typography's default bold-with-backticks.
+   Fixed radius because the theme's --radius is 0. */
+.prose :where(code):not(:where(pre *, .not-prose, .not-prose *)) {
+	padding: 0.125rem 0.375rem;
+	border-radius: 0.25rem;
+	background-color: var(--muted);
+	font-family: 'JetBrains Mono Variable', ui-monospace, monospace;
+	font-size: 0.875em;
+	font-weight: 400;
+}
+.prose :where(code):not(:where(pre *, .not-prose, .not-prose *))::before,
+.prose :where(code):not(:where(pre *, .not-prose, .not-prose *))::after {
+	content: none;
+}
+
+/* Wide tables scroll inside the column instead of widening the page on phones.
+   Desktop keeps display: table so tables still stretch to the column width. */
+@media (width < 48rem) {
+	.prose table {
+		display: block;
+		overflow-x: auto;
+	}
+}
 
 @media print {
 	html {

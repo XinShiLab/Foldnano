@@ -10,6 +10,8 @@
 	import GitHubSessionExpiredBanner from './GitHubSessionExpiredBanner.svelte';
 	import { githubAuth } from '$lib/services/github/auth.svelte';
 	import DocumentRecoveryScreen from './DocumentRecoveryScreen.svelte';
+	import NameDesignDialog from './NameDesignDialog.svelte';
+	import StatusBar from './StatusBar.svelte';
 	// import {
 	// setCSCursorContext,
 	// 	setDocContext,
@@ -26,9 +28,14 @@
 	import WorkspaceHelp from '$lib/components/help/WorkspaceHelp.svelte';
 	import { markWorkspaceHelpSeen } from '$lib/remote/workspaceHelp.remote';
 	import { dismissBrowserNotice } from '$lib/remote/browserNotice.remote';
+	import { markAnnouncementSeen, markWhatsNewSeen } from '$lib/remote/announcements.remote';
+	import AnnouncementCard from '$lib/components/AnnouncementCard.svelte';
+	import { noticeStack } from '$lib/notices/noticeStack.svelte';
+	import { latestAnnouncementId, pendingAnnouncement } from '$lib/whats-new/entries';
 	import { isChromiumBrowser } from '$lib/browserSupport';
 	import { page } from '$app/state';
 	import SidePanel from './SidePanel/SidePanel.svelte';
+	import PartBreadcrumb from './Assembly/PartBreadcrumb.svelte';
 	// import { HistoryStack } from '../../commands/history.svelte';
 	// import { createSelection } from '$lib/canvasEditor/services/selection';
 	// import { setColorsContext, type ColorContext } from './StrandView/drawingContext';
@@ -41,6 +48,7 @@
 	import ToolPanel from './ToolPanel/ToolPanel.svelte';
 	import BackupsDialog from './BackupsDialog.svelte';
 	import PluginInstallConfirmDialog from './Plugin/PluginInstallConfirmDialog.svelte';
+	import LinkedPluginReviewDialog from './Plugin/LinkedPluginReviewDialog.svelte';
 	// import { createTx } from '$lib/canvasEditor/services/tx';
 	// import ReactiveDoc from '../../states/doc.svelte';
 	import { removeSelection, startDuplicate } from './strandActions';
@@ -48,12 +56,18 @@
 		deleteFreeformVirtualHelicesCmd,
 		deleteLatticeVirtualHelicesCmd,
 	} from '$lib/commands/virtualHelix';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { toast } from 'svelte-sonner';
+	import { notify } from '$lib/notifications/notify.svelte';
 	import { parseDesignRaw, getParseWarnings, type FileMeta } from './Toolbar/parsers';
+	import LatticeChoiceDialog from './Toolbar/LatticeChoiceDialog.svelte';
+	import DesignCheckDialog from './DesignCheckDialog.svelte';
+	import SameDesignDialog from './SameDesignDialog.svelte';
+	import InsertLinkedPartDialog from './Assembly/InsertLinkedPartDialog.svelte';
+	import { parseLatticeParam, withLatticeChoice } from './Toolbar/latticeChoice.svelte';
 	import { Part } from '../../model/Part';
 	import FoldnanoDocument from '../../model/document.svelte';
+	import { isReservedDesignName, stripDesignExtension } from '$lib/model/io/designFileName';
 	import { onDestroy } from 'svelte';
 	import Sidebar from './Sidebar.svelte';
 	import EmptyEditorState from './EmptyEditorState.svelte';
@@ -68,7 +82,7 @@
 	setEditorViewContext(editorViewContext);
 	setEditorDocumentSession(editorViewContext.session);
 	const session = editorViewContext.session;
-	let foldnanoDoc = $derived(session.currentDoc);
+	let activePart = $derived(editorViewContext.activePart);
 
 	// Becomes true after IndexedDB stores are hydrated. The document-load $effect
 	// waits for this flag so GitHub metadata is available when the doc is loaded,
@@ -99,12 +113,38 @@
 		}
 	});
 
+	// A blank document opened at /editor gets its own URL once autosave first stores it.
+	$effect(() => {
+		if (session.lastLocalPersistAt === null) return;
+		const id = session.currentDoc.id;
+		if (window.location.pathname === resolve('/editor')) replaceState(resolve(`/editor/${id}`), {});
+	});
+
+	// The open design moved to a new id (its GitHub file's id changed): keep the URL reloadable.
+	$effect(() => {
+		const change = session.lastDocIdChange;
+		if (!change || session.currentDoc.id !== change.to) return;
+		if (window.location.pathname === resolve(`/editor/${change.from}`)) {
+			replaceState(resolve(`/editor/${change.to}`), {});
+		}
+	});
+
 	let urlLoadAttempted = false;
 	let urlLoading = $state(false);
 
+	// The Editor owns the tab title: /editor/[docId] has none of its own, so it would otherwise keep
+	// the previous page's title (client-side navigation) or show the URL (fresh load).
+	const pageTitle = $derived.by(() => {
+		if (urlLoading || session.isLoading) return 'Loading… · Foldnano';
+		const name = session.currentDoc.name.trim();
+		if (!name || isReservedDesignName(name)) return 'Untitled design · Foldnano';
+		return `${name} · Foldnano`;
+	});
+
 	$effect(() => {
 		if (urlLoadAttempted || !storesHydrated) return;
-		const rawUrl = new URLSearchParams(window.location.search).get('url');
+		const searchParams = new URLSearchParams(window.location.search);
+		const rawUrl = searchParams.get('url');
 		if (!rawUrl) return;
 		urlLoadAttempted = true;
 		urlLoading = true;
@@ -114,11 +154,16 @@
 			try {
 				parsed = new URL(rawUrl);
 			} catch {
-				toast.error('Invalid URL in ?url= parameter');
+				notify.error('Invalid URL in ?url= parameter');
 				return;
 			}
 			if (!['http:', 'https:'].includes(parsed.protocol)) {
-				toast.error('Only http:// and https:// URLs are supported');
+				notify.error('Only http:// and https:// URLs are supported');
+				return;
+			}
+			const lattice = parseLatticeParam(searchParams.get('lattice'));
+			if (lattice === null) {
+				notify.error('Invalid ?lattice= parameter', { description: 'Use honeycomb or square.' });
 				return;
 			}
 
@@ -128,7 +173,7 @@
 				if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
 				raw = await resp.json();
 			} catch (e) {
-				toast.error(`Could not load from URL: ${(e as Error).message}`);
+				notify.error(`Could not load from URL: ${(e as Error).message}`);
 				return;
 			}
 
@@ -144,12 +189,16 @@
 
 			let result: ReturnType<typeof parseDesignRaw>;
 			try {
-				result = parseDesignRaw(raw, meta);
+				result = await withLatticeChoice(
+					filename,
+					(chosen) => parseDesignRaw(raw, meta, { lattice: chosen }),
+					lattice
+				);
 				for (const w of getParseWarnings()) {
-					toast.warning('Cadnano import warning', { description: w });
+					notify.warning('Cadnano import warning', { description: w });
 				}
 			} catch (e) {
-				toast.error(`Unrecognised file format: ${(e as Error).message}`);
+				notify.error(`Unrecognised file format: ${(e as Error).message}`);
 				return;
 			}
 
@@ -159,14 +208,16 @@
 			} else {
 				// result is Part — wrap in a new document
 				doc = new FoldnanoDocument();
-				doc.name = filename.replace(/\.(cadnano\.json|fn\.json|json)$/i, '');
-				doc.parts.push(result as Part);
+				doc.name = stripDesignExtension(filename);
+				const part = result as Part;
+				part.name = doc.name;
+				doc.addPart(part);
 			}
 
 			await session.loadTransientDocument(doc, rawUrl);
 		})()
 			.catch((e) => {
-				toast.error(`Failed to load from URL: ${(e as Error).message}`);
+				notify.error(`Failed to load from URL: ${(e as Error).message}`);
 			})
 			.finally(() => {
 				urlLoading = false;
@@ -187,6 +238,19 @@
 		e.preventDefault();
 		e.returnValue = '';
 	}
+
+	const noteInputActivity = (e: Event) => editorViewContext.noteInputActivity(e);
+
+	// View settings (filters, hide/highlight, collapsed regions…) save on their own when they change.
+	let viewSettingsPrimed = false;
+	$effect(() => {
+		void editorViewContext.serializableContextSignature;
+		if (!viewSettingsPrimed) {
+			viewSettingsPrimed = true;
+			return;
+		}
+		untrack(() => editorViewContext.scheduleContextSave());
+	});
 
 	function handleVisibilityChange() {
 		// Coming back to the tab: GitHub may have changed meanwhile.
@@ -217,6 +281,12 @@
 			const urlDocId = match ? match[1] : null;
 			if (urlDocId && session.currentDoc?.id !== urlDocId) {
 				session.loadDocumentFromLocalStorage(urlDocId);
+			} else if (
+				window.location.pathname === resolve('/editor') &&
+				session.lastLocalPersistAt !== null
+			) {
+				// Forward again onto a New Document entry that was never edited.
+				session.startBlankDocument();
 			}
 		}
 		window.addEventListener('popstate', handlePopState);
@@ -321,6 +391,33 @@
 	);
 	let strandPaneActive = $derived(editorViewContext.activeViewer === 'STRAND');
 
+	// Screen pixels per arrow press, so a press feels the same at any zoom.
+	const ARROW_PAN_STEP_PX = 50;
+	const ARROW_PAN_SHIFT_MULTIPLIER = 5;
+	const arrowPanDirections: Record<string, [number, number]> = {
+		ArrowLeft: [1, 0],
+		ArrowRight: [-1, 0],
+		ArrowUp: [0, 1],
+		ArrowDown: [0, -1],
+	};
+
+	function handleArrowPan(e: KeyboardEvent): boolean {
+		const direction = arrowPanDirections[e.key];
+		if (!direction || !strandPaneActive) return false;
+		// Menus and code editors consume arrows for their own navigation.
+		if (e.defaultPrevented || (e.target instanceof HTMLElement && e.target.isContentEditable)) {
+			return false;
+		}
+		if (e.metaKey || e.ctrlKey || e.altKey) return false;
+		if (editorViewContext.editorMode === 'DUPLICATE') return false;
+		const controller = editorViewContext.strandToolbarController;
+		if (!controller) return false;
+		e.preventDefault();
+		const step = ARROW_PAN_STEP_PX * (e.shiftKey ? ARROW_PAN_SHIFT_MULTIPLIER : 1);
+		controller.panBy(direction[0] * step, direction[1] * step);
+		return true;
+	}
+
 	// Force PAN mode while this tab is in read-only (not the owner).
 	$effect(() => {
 		if (!session.isTabOwner) {
@@ -355,13 +452,47 @@
 		if (helpFirstVisit && !editorViewContext.showShortcuts) {
 			helpFirstVisit = false;
 			void markWorkspaceHelpSeen();
+			// New users never knew the old behaviour: count every announcement and entry as seen.
+			const latestId = latestAnnouncementId();
+			if (latestId !== null) void markAnnouncementSeen(latestId);
+			void markWhatsNewSeen();
 		}
+	});
+
+	// Newest unseen major change, shown once in the bottom-right notice stack after load. Never on a
+	// first visit (see above) and never over the workspace help.
+	const pendingNotice = pendingAnnouncement(
+		page.data.announcementSeen,
+		new Date().toISOString().slice(0, 10)
+	);
+	let announcementDismissed = $state(false);
+	const showAnnouncement = $derived(
+		pendingNotice !== null &&
+			!announcementDismissed &&
+			page.data.workspaceHelpSeen &&
+			!session.isLoading &&
+			!urlLoading &&
+			!editorViewContext.showShortcuts
+	);
+	function dismissAnnouncement() {
+		if (!pendingNotice) return;
+		announcementDismissed = true;
+		void markAnnouncementSeen(pendingNotice.announcement.id);
+	}
+	$effect(() => {
+		if (!showAnnouncement) return;
+		noticeStack.announcement = announcementNotice;
+		return () => {
+			noticeStack.announcement = null;
+		};
 	});
 
 	const handleCtrlKeyDown = (e: KeyboardEvent) => {
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
 			return;
 		}
+		// View-only, so read-only tabs can pan too.
+		if (handleArrowPan(e)) return;
 		// Block all mutations and mode changes while this tab does not own the document
 		if (!session.isTabOwner) return;
 
@@ -378,7 +509,7 @@
 
 		if ((e.metaKey || e.ctrlKey) && key === 'd') {
 			e.preventDefault();
-			const part = session.currentDoc.parts[0];
+			const part = editorViewContext.activePart;
 			if (part) startDuplicate(part, editorViewContext, { linked: e.shiftKey });
 			return;
 		}
@@ -398,7 +529,7 @@
 		// Delete selection
 		if (key === 'Backspace' || key === 'Delete') {
 			e.preventDefault();
-			const part = session.currentDoc.parts[0];
+			const part = editorViewContext.activePart;
 			if (part) {
 				const activeRegion = editorViewContext.activeRegion;
 				const activeKind = activeRegion?.kind;
@@ -420,8 +551,9 @@
 				}
 
 				if (editorViewContext.selectedFreeformVhIndices.size > 0) {
+					// View-only regions (wireframes) don't delete helices from the plane view.
 					const selectedInActiveRegion =
-						activeKind === 'FREEFORM'
+						activeRegion?.supportsFreeformPlacement && activeRegion.supportsPlaneViewEditing
 							? Array.from(editorViewContext.selectedFreeformVhIndices).filter(
 									(vhIndex) => part.getVhByIndex(vhIndex)?.regionId === activeRegion!.id
 								)
@@ -481,7 +613,7 @@
 			const mode = modeKeyMap[key];
 			if (mode) {
 				e.preventDefault();
-				editorViewContext.editorMode = mode;
+				if (editorViewContext.isModeEnabled(mode)) editorViewContext.editorMode = mode;
 				return;
 			}
 		}
@@ -533,17 +665,27 @@
 </script>
 
 <svelte:window
+	onpointerdowncapture={noteInputActivity}
+	onpointermovecapture={noteInputActivity}
+	onpointerupcapture={noteInputActivity}
+	onpointercancelcapture={noteInputActivity}
+	onwheelcapture={noteInputActivity}
+	onkeydowncapture={noteInputActivity}
 	onbeforeunload={handleBeforeUnload}
 	onoffline={() => session.markRemoteUnchecked()}
 	ononline={() => session.recheckRemote()}
 />
 <svelte:document onvisibilitychange={handleVisibilityChange} />
 
+<svelte:head>
+	<title>{pageTitle}</title>
+</svelte:head>
+
 <svelte:body onkeydown={handleCtrlKeyDown} onkeyup={handleKeyUp} />
 
 <div
 	bind:this={editorRoot}
-	class="relative flex h-full w-full max-w-svw flex-col overflow-hidden pt-2 pr-2"
+	class="relative flex h-full w-full max-w-svw flex-col overflow-hidden pt-2 pr-2 select-none"
 >
 	{#if urlLoading || session.isLoading}
 		<div
@@ -562,8 +704,8 @@
 			<div
 				class="flex items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-800 shadow-md dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
 			>
-				<span class="shrink-0 font-medium">This file is open in another tab.</span>
-				<span class="text-amber-600 dark:text-amber-400">Editing is disabled.</span>
+				<span class="shrink-0 font-medium select-text">This file is open in another tab.</span>
+				<span class="text-amber-600 select-text dark:text-amber-400">Editing is disabled.</span>
 				<button
 					class="ml-2 shrink-0 rounded border border-amber-400 bg-amber-100 px-2 py-0.5 text-xs font-medium hover:bg-amber-200 dark:border-amber-600 dark:bg-amber-900 dark:hover:bg-amber-800"
 					onclick={() => session.claimTabOwnership()}>Take back control</button
@@ -575,7 +717,7 @@
 				role="status"
 				class="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm text-card-foreground shadow-md"
 			>
-				<span>
+				<span class="select-text">
 					Foldnano is built and tested in Chromium browsers (Chrome, Edge, Brave, Arc). In Firefox
 					and Safari it runs noticeably slower.
 				</span>
@@ -602,6 +744,7 @@
 	{#if session.loadFailure}
 		<DocumentRecoveryScreen failure={session.loadFailure} />
 	{/if}
+	<NameDesignDialog />
 	<Toolbar />
 	<!-- <Button onclick={()=> history.undoOnce()}>Undo</Button> <Button onclick={()=> testNewVhWithUndo()}>Add VH with Undo</Button> -->
 	<div class="relative flex min-h-0 flex-1 border-t border-border bg-background">
@@ -621,22 +764,33 @@
 				<SidePanel />
 			</Resizable.Pane>
 			<Resizable.HighlightHandle class={editorViewContext.showSidePanel ? '' : 'hidden'} />
-			{#if foldnanoDoc.parts[0]}
+			{#if activePart}
 				<Resizable.Pane defaultSize={25}>
 					<div class="relative h-full overflow-hidden rounded-md border border-transparent">
 						<div
 							class={`absolute inset-x-0 top-0 z-10 h-0.5 ${helixPaneActive ? 'bg-primary/70' : 'bg-transparent'}`}
 						></div>
-						<HelixViewer part={foldnanoDoc.parts[0]} />
+						<!-- Follows the active Part without remounting, so the 3D view keeps its camera and
+						     toolbar state; HelixViewer remounts only its plane view per Part. -->
+						<HelixViewer part={activePart} />
 					</div>
 				</Resizable.Pane>
 				<Resizable.HighlightHandle />
 				<Resizable.Pane defaultSize={75}>
-					<div class="relative h-full overflow-hidden rounded-md border border-transparent">
+					<div
+						class="relative flex h-full flex-col overflow-hidden rounded-md border border-transparent"
+					>
 						<div
 							class={`absolute inset-x-0 top-0 z-10 h-0.5 ${strandPaneActive ? 'bg-primary/70' : 'bg-transparent'}`}
 						></div>
-						<StrandViewer part={foldnanoDoc.parts[0]} />
+						{#if session.currentDoc.parts.length > 1 || activePart.source}
+							<PartBreadcrumb />
+						{/if}
+						<div class="relative min-h-0 flex-1">
+							{#key activePart.id}
+								<StrandViewer part={activePart} />
+							{/key}
+						</div>
 					</div>
 				</Resizable.Pane>
 			{:else}
@@ -648,91 +802,13 @@
       <Resizable.Pane defaultSize={40}><DocViewer /></Resizable.Pane> -->
 		</Resizable.PaneGroup>
 	</div>
-	{#if foldnanoDoc.parts[0]}
-		<ToolPanel part={foldnanoDoc.parts[0]} />
+	{#if activePart}
+		{#key activePart.id}
+			<ToolPanel part={activePart} />
+		{/key}
 	{/if}
 
-	<!-- Status bar -->
-	{#snippet statusBar()}
-		{@const fileMeta = session.currentFileMetadata}
-		{@const repoCtx = session.currentRepoContext}
-		{@const hasUncommitted = fileMeta !== null && session.hasUncommittedGitHubChanges}
-		{@const remoteAhead = session.remoteAheadOfLocal}
-		<div
-			class="flex h-7 shrink-0 items-center justify-between border-t border-border bg-muted px-3 text-sm text-muted-foreground"
-		>
-			<!-- Left: GitHub / file context -->
-			<div class="flex items-center gap-2 overflow-hidden">
-				{#if fileMeta && repoCtx}
-					<!-- Branch -->
-					<span class="flex items-center gap-1 font-semibold text-foreground">
-						<svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" class="shrink-0">
-							<path
-								d="M5 3.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0zm0 2.122a2.25 2.25 0 1 0-1.5 0v.878A2.25 2.25 0 0 0 5.75 8.5h1.5v2.128a2.251 2.251 0 1 0 1.5 0V8.5h1.5a2.25 2.25 0 0 0 2.25-2.25v-.878a2.25 2.25 0 1 0-1.5 0v.878a.75.75 0 0 1-.75.75h-4.5A.75.75 0 0 1 5 6.25v-.878zm3.75 7.378a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0zm3-8.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0z"
-							/>
-						</svg>
-						{repoCtx.branch}
-					</span>
-					<!-- Uncommitted dot -->
-					{#if hasUncommitted}
-						<span
-							class="flex items-center gap-0.5 text-amber-600 dark:text-amber-400"
-							title="Uncommitted local changes"
-						>
-							<span class="inline-block h-1.5 w-1.5 rounded-full bg-amber-500"></span>
-							unsaved to GitHub
-						</span>
-					{:else if remoteAhead}
-						<span
-							class="flex items-center gap-0.5 text-blue-600 dark:text-blue-400"
-							title="GitHub has newer changes"
-						>
-							↓ remote ahead
-						</span>
-					{/if}
-					{#if session.remoteCheckFailed}
-						<button
-							class="flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
-							title="Couldn't check GitHub for newer changes. Committing still checks and warns if the file changed. Click to try again."
-							onclick={() => session.recheckRemote()}
-						>
-							? GitHub not checked
-						</button>
-					{/if}
-					<!-- File path -->
-					<span
-						class="truncate text-muted-foreground"
-						title="{fileMeta.owner}/{fileMeta.repo}/{fileMeta.path}"
-					>
-						{fileMeta.owner}/{fileMeta.repo} · {fileMeta.path}
-					</span>
-					<!-- Current commit SHA -->
-					{#if fileMeta.commitSha}
-						<span
-							class="shrink-0 font-mono text-xs text-muted-foreground"
-							title="Current commit: {fileMeta.commitSha}">{fileMeta.commitSha.slice(0, 7)}</span
-						>
-					{/if}
-					<button
-						class="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted"
-						title="Earlier versions of this design kept in this browser"
-						onclick={() => (editorViewContext.showBackups = true)}
-					>
-						Backups
-					</button>
-				{:else if repoCtx}
-					<span class="text-muted-foreground"
-						>{repoCtx.owner}/{repoCtx.repo} · {repoCtx.branch} · no file open</span
-					>
-				{/if}
-			</div>
-			<!-- Right: canvas hover info -->
-			<span class="shrink-0 text-muted-foreground"
-				>{editorViewContext.strandViewContext.footnote}</span
-			>
-		</div>
-	{/snippet}
-	{@render statusBar()}
+	<StatusBar />
 	{#if editorViewContext.showShortcuts}
 		<WorkspaceHelp
 			root={editorRoot}
@@ -744,3 +820,18 @@
 
 <BackupsDialog bind:open={editorViewContext.showBackups} />
 <PluginInstallConfirmDialog gate={editorViewContext.pluginInstallGate} />
+<LinkedPluginReviewDialog gate={editorViewContext.linkedPluginReviewGate} />
+<LatticeChoiceDialog />
+<InsertLinkedPartDialog bind:open={editorViewContext.insertLinkedPartDialogOpen} />
+<DesignCheckDialog />
+<SameDesignDialog gate={editorViewContext.sameDesignGate} />
+
+{#snippet announcementNotice()}
+	{#if pendingNotice}
+		<AnnouncementCard
+			pending={pendingNotice}
+			onDismiss={dismissAnnouncement}
+			onOpenWhatsNew={() => (editorViewContext.aboutDialogOpen = true)}
+		/>
+	{/if}
+{/snippet}

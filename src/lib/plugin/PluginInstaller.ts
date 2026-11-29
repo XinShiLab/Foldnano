@@ -1,8 +1,11 @@
 import { strFromU8 } from 'fflate';
 import { classifyManifest, validateManifest } from './manifestValidation';
 import type { PluginManifest } from './types';
+import { isOwnedEditablePackage, isRestorableOwnedZip } from './ownedPlugins';
+import { bundledIconSvg } from './pluginIcon';
 import type { PluginRegistry } from './PluginRegistry.svelte';
 import type { IndexedDbPluginFilesRecord } from '$lib/services/storage/indexedDbTypes';
+import type { CommunityPluginEntry } from './communityPlugins';
 
 import { MAX_PLUGIN_ZIP_BYTES, readResponseCapped, unzipCapped } from './sizeLimits';
 
@@ -17,8 +20,9 @@ export { MAX_PLUGIN_ZIP_BYTES };
  *   ├── *.py / assets  — any supporting files
  *   └── *.whl          — wheels listed as bare filenames in requirements
  *
- * Both delivery routes prepare a result that PluginInstallGate commits after
- * any required confirmation.
+ * Every delivery route (local zip, same-origin pointer, community listing)
+ * prepares a result that PluginInstallGate commits after any required
+ * confirmation.
  *
  * The manifest INSIDE the zip is authoritative — a pasted/hosted manifest is
  * only a locator (id + entrypointUrl). The full zip is stored in IndexedDB at
@@ -33,10 +37,14 @@ function isBundledWheelRequirement(req: string): boolean {
 interface ProcessedPluginZip {
 	manifest: PluginManifest;
 	files: IndexedDbPluginFilesRecord | null;
+	/** A local zip exported from a plugin made with Script Lab; can be restored as editable. */
+	restorable: boolean;
+	/** The owned-plugin editor could edit this package (see `isOwnedEditablePackage`). */
+	ownedEditable: boolean;
 }
 
 /** Side-effect-free: no persistence, no registry access. */
-function processPluginZip(
+export function processPluginZip(
 	zipBytes: Uint8Array,
 	opts: { sourceUrl?: string; expectedId?: string } = {}
 ): ProcessedPluginZip {
@@ -89,6 +97,9 @@ function processPluginZip(
 		throw new Error('No plugin.py found at the zip root.');
 	}
 
+	// Checked here for a readable install error; the registry reads it again to store it.
+	if (manifest.icon) bundledIconSvg(manifest.icon, files[manifest.icon]);
+
 	// Wheels shipped inside the zip are referenced as bare filenames in
 	// requirements. URL / absolute-path wheels stay activate-time fetches.
 	const wheels: Array<{ url: string; data: Uint8Array }> = [];
@@ -121,18 +132,31 @@ function processPluginZip(
 			? { ...manifest, entrypointUrl: opts.sourceUrl }
 			: manifest;
 
-	return { manifest: registeredManifest, files: filesRecord };
+	const fileNames = Object.keys(files);
+	const restorable = !opts.sourceUrl && !runtimeCode && isRestorableOwnedZip(manifest, fileNames);
+	const ownedEditable = !runtimeCode && isOwnedEditablePackage(manifest, fileNames);
+
+	return { manifest: registeredManifest, files: filesRecord, restorable, ownedEditable };
 }
 
 export type PreparedInstall =
-	| { status: 'ready'; manifest: PluginManifest; files: IndexedDbPluginFilesRecord | null }
+	| {
+			status: 'ready';
+			manifest: PluginManifest;
+			files: IndexedDbPluginFilesRecord | null;
+			restorable?: boolean;
+	  }
 	| { status: 'blocked-builtin'; message: string }
+	| { status: 'blocked-linked'; message: string }
 	| { status: 'blocked-busy'; message: string }
 	| {
 			status: 'needs-confirm';
 			incoming: PluginManifest;
 			files: IndexedDbPluginFilesRecord | null;
 			existing: PluginManifest;
+			restorable?: boolean;
+			/** Replacing a plugin made here with a package its editor can't handle. */
+			endsEditing?: boolean;
 	  };
 
 type InstallReadinessRegistry = Pick<PluginRegistry, 'get' | 'isPluginBusyForInstall'>;
@@ -140,13 +164,21 @@ type InstallReadinessRegistry = Pick<PluginRegistry, 'get' | 'isPluginBusyForIns
 function classifyReadiness(
 	manifest: PluginManifest,
 	files: IndexedDbPluginFilesRecord | null,
-	registry: InstallReadinessRegistry
+	registry: InstallReadinessRegistry,
+	restorable = false,
+	ownedEditable = false
 ): PreparedInstall {
 	const existing = registry.get(manifest.id);
 	if (existing?.origin === 'builtin') {
 		return {
 			status: 'blocked-builtin',
 			message: `"${manifest.id}" is a built-in plugin and cannot be replaced.`,
+		};
+	}
+	if (existing?.origin === 'linked') {
+		return {
+			status: 'blocked-linked',
+			message: `"${manifest.id}" is linked to a folder in dev mode. Unlink it before installing a zip with the same id.`,
 		};
 	}
 	const busy = registry.isPluginBusyForInstall(manifest.id);
@@ -156,8 +188,15 @@ function classifyReadiness(
 			message: `Cannot install "${manifest.id}": ${busy.reason ?? 'currently busy'}.`,
 		};
 	}
-	if (!existing) return { status: 'ready', manifest, files };
-	return { status: 'needs-confirm', incoming: manifest, files, existing: existing.manifest };
+	if (!existing) return { status: 'ready', manifest, files, restorable };
+	return {
+		status: 'needs-confirm',
+		incoming: manifest,
+		files,
+		existing: existing.manifest,
+		restorable,
+		endsEditing: Boolean(existing.authoring) && !ownedEditable,
+	};
 }
 
 function prepareZipBytesInstall(
@@ -165,8 +204,8 @@ function prepareZipBytesInstall(
 	registry: InstallReadinessRegistry,
 	opts: { sourceUrl?: string; expectedId?: string } = {}
 ): PreparedInstall {
-	const { manifest, files } = processPluginZip(zipBytes, opts);
-	return classifyReadiness(manifest, files, registry);
+	const { manifest, files, restorable, ownedEditable } = processPluginZip(zipBytes, opts);
+	return classifyReadiness(manifest, files, registry, restorable, ownedEditable);
 }
 
 export async function prepareLocalZipInstall(
@@ -197,4 +236,55 @@ export async function preparePointerInstall(
 		sourceUrl: manifest.entrypointUrl,
 		expectedId: manifest.id,
 	});
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+	const digest = await crypto.subtle.digest('SHA-256', bytes as BufferSource);
+	return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Downloads a community plugin from its listed URL, the one place Foldnano fetches a plugin zip
+ * from another origin: the listing ships with the app and pins the zip's SHA-256, so the bytes
+ * are refused unless they are exactly the ones listed. No `sourceUrl`: the manifest keeps no
+ * cross-origin `entrypointUrl`, and the stored zip's hash identifies the listed version.
+ */
+export async function prepareCommunityInstall(
+	entry: CommunityPluginEntry,
+	registry: InstallReadinessRegistry
+): Promise<PreparedInstall> {
+	let response: Response;
+	try {
+		response = await fetch(entry.zip.url);
+	} catch (e) {
+		throw new Error(
+			`Could not download "${entry.name}": ${e instanceof Error ? e.message : String(e)}`
+		);
+	}
+	if (!response.ok) {
+		throw new Error(
+			`Could not download "${entry.name}": ${response.status} ${response.statusText}`
+		);
+	}
+	const zipBytes = await readResponseCapped(response, MAX_PLUGIN_ZIP_BYTES, 'The plugin zip');
+	if ((await sha256Hex(zipBytes)) !== entry.zip.sha256) {
+		throw new Error(
+			`The file at the listed link for "${entry.name}" has changed since it was listed, so it ` +
+				'was not installed.'
+		);
+	}
+	const prepared = prepareZipBytesInstall(zipBytes, registry, { expectedId: entry.id });
+	const incoming =
+		prepared.status === 'ready'
+			? prepared.manifest
+			: prepared.status === 'needs-confirm'
+				? prepared.incoming
+				: null;
+	const version = incoming?.version;
+	if (version !== undefined && version !== entry.version) {
+		throw new Error(
+			`The zip for "${entry.name}" declares version ${version}, but the listing says ${entry.version}.`
+		);
+	}
+	return prepared;
 }

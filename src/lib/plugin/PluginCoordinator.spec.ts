@@ -7,6 +7,7 @@ vi.mock('$lib/errorReporting', () => ({
 
 import FoldnanoDocument from '$lib/model/document.svelte';
 import { makeHoneycombPart, addLatticeVh } from '$lib/model/test/testHelpers';
+import { Part } from '$lib/model/Part';
 import { HoneycombRegion } from '$lib/model/Part/DesignRegion';
 import { Plane } from '$lib/model/Part/Plane.svelte';
 import {
@@ -22,6 +23,7 @@ import { StorageManager } from '$lib/services/storage/StorageManager';
 import type { StorageProvider } from '$lib/services/storage/StorageProvider';
 import type { PluginManifest, PythonPlugin } from './types';
 import { reportError } from '$lib/errorReporting';
+import { notify } from '$lib/notifications/notify.svelte';
 
 const reportErrorMock = vi.mocked(reportError);
 
@@ -75,6 +77,9 @@ function makePlugin(manifest: PluginManifest): PythonPlugin {
 		sidePanelValues: {},
 		sidePanelCode: '',
 		lastRunMutationLogLength: null,
+		authoring: null,
+		draftCode: null,
+		iconSvg: null,
 	};
 }
 
@@ -259,7 +264,7 @@ describe('PluginCoordinator', () => {
 			id: 'script-lab',
 			name: 'Script Lab',
 			version: '1.0.0',
-			format: 'foldnano_mini',
+			format: 'foldnano_edit',
 			applyStrategy: 'replayMutationLog',
 			entrypoint: 'def run(ctx): raise RuntimeError("placeholder")',
 			sidePanel: {
@@ -320,7 +325,7 @@ describe('PluginCoordinator', () => {
 			id: 'script-lab',
 			name: 'Script Lab',
 			version: '1.0.0',
-			format: 'foldnano_mini',
+			format: 'foldnano_edit',
 			applyStrategy: 'replayMutationLog',
 			entrypoint: 'def run(ctx): pass',
 		};
@@ -927,8 +932,71 @@ describe('PluginCoordinator', () => {
 		expect(coordinator.pendingApply).toBeNull();
 		expect(plugin.status).toBe('active');
 		expect(doc.parts[0].name).toBe('From Plugin');
+		// The replaced Part keeps its id, so the assembly and the active Part still find it.
+		expect(doc.parts[0].id).toBe(originalPart.id);
 		expect(historyStack.numberOfUndos).toBe(1);
+		historyStack.undoOnce();
+		expect(doc.parts[0].name).toBe('Original Part');
+		expect(doc.parts[0].id).toBe(originalPart.id);
 	});
+
+	it.each([
+		['A'.repeat(11), 1],
+		['G'.repeat(11), 0],
+	])(
+		'confirmApply warns when a sequence write leaves pairs unmatched (%s)',
+		async (sequence, warnings) => {
+			const warn = vi.spyOn(notify, 'warning').mockImplementation(() => '');
+			const manifest: PluginManifest = {
+				schemaVersion: 1,
+				id: 'fill-sequence',
+				name: 'Fill',
+				version: '1.0.0',
+				format: 'foldnano_edit',
+				applyStrategy: 'replayMutationLog',
+				entrypoint: 'def run(ctx): pass',
+			};
+			const doc = new FoldnanoDocument('doc-fill', 'Plugin Doc');
+			const part = makeHoneycombPart('Duplex');
+			const vh = addLatticeVh(part, 0, 0);
+			const top = part.createOligo(vh, 0, 10, '#000000');
+			const bottom = part.createOligo(vh, 10, 0, '#111111');
+			bottom.fillSequence('C'.repeat(11)); // fills top with G as its complement
+			doc.parts.push(part);
+			const plugin = makePlugin(manifest);
+			const registry = {
+				get: vi.fn((id: string) => (id === manifest.id ? plugin : undefined)),
+				hasReservation: () => false,
+			} as const;
+			const bridge = {
+				runPlugin: vi.fn().mockResolvedValue({
+					logs: [],
+					artifacts: {},
+					pluginResult: null,
+					primaryArtifact: null,
+					mutationLog: [{ op: 'set_oligo_sequence', oligoId: top.id, sequence }],
+				}),
+				terminate: vi.fn(),
+			};
+			const coordinator = new PluginCoordinator(
+				registry as never,
+				() => doc,
+				() => createHistory(doc),
+				() => null,
+				(() => bridge) as never
+			);
+
+			await coordinator.run(manifest.id);
+			expect(coordinator.confirmApply(manifest.id)).toBe('applied');
+
+			expect(top.sequence).toBe(sequence);
+			expect(warn).toHaveBeenCalledTimes(warnings);
+			if (warnings) {
+				expect(warn.mock.calls[0][0]).toBe("11 base pairs don't match the opposite strand");
+			}
+			warn.mockRestore();
+		}
+	);
 
 	it('confirmApply reports a visible PluginApplyError when applyResult rejects its own precondition before any mutation is attempted', async () => {
 		const manifest: PluginManifest = {
@@ -1008,7 +1076,7 @@ function runtimeCodeManifest(id: string, requirements?: string[]): PluginManifes
 		id,
 		name: id,
 		version: '1.0.0',
-		format: 'foldnano_mini',
+		format: 'foldnano_edit',
 		applyStrategy: 'previewOnly',
 		entrypoint: 'def run(ctx): pass',
 		sidePanel: { type: 'codeEditor', codeEditor: { execution: 'entrypoint' } },
@@ -1372,6 +1440,7 @@ function makePendingApply(pluginId: string, manifest: PluginManifest): PendingAp
 	return {
 		pluginId,
 		docId: 'doc-test',
+		partId: 'part-test',
 		partFingerprint: null,
 		manifest,
 		primaryArtifact: null,
@@ -1538,5 +1607,250 @@ describe('PluginCoordinator run timeout', () => {
 
 		await coordinator.activate('slow');
 		expect(bridges).toHaveLength(2);
+	});
+});
+
+describe('PluginCoordinator owned-plugin drafts', () => {
+	const ownedManifest: PluginManifest = {
+		schemaVersion: 1,
+		id: 'local.abc12345',
+		name: 'Mine',
+		version: '1.0.0',
+		format: 'foldnano_edit',
+		applyStrategy: 'replayMutationLog',
+	};
+	const DRAFT = 'import numpy\n\ndef run(ctx):\n    ctx.log("draft")\n';
+
+	function setup(owned: boolean) {
+		const plugin = makePlugin(ownedManifest);
+		plugin.resolvedCode = null;
+		plugin.resolvedZipData = new ArrayBuffer(8);
+		plugin.authoring = owned ? { source: 'scriptLab' } : null;
+		const registry = {
+			get: vi.fn((id: string) => (id === ownedManifest.id ? plugin : undefined)),
+			hasReservation: () => false,
+		} as const;
+		const bridge = {
+			initRuntime: vi.fn().mockResolvedValue(undefined),
+			resolveImports: vi.fn().mockResolvedValue(['numpy']),
+			runPlugin: vi.fn().mockResolvedValue({
+				logs: [],
+				artifacts: {},
+				pluginResult: null,
+				primaryArtifact: null,
+				mutationLog: null,
+			}),
+			terminate: vi.fn(),
+		};
+		const doc = new FoldnanoDocument('doc-plugin', 'Plugin Doc');
+		doc.parts.push(makeHoneycombPart('Original Part'));
+		const coordinator = new PluginCoordinator(
+			registry as never,
+			() => doc,
+			undefined,
+			() => null,
+			(() => bridge) as never
+		);
+		return { plugin, bridge, coordinator };
+	}
+
+	it('runs a draft as the plugin: a zip of the draft, scanned for imports', async () => {
+		const { bridge, coordinator } = setup(true);
+		await coordinator.runWithOptions(ownedManifest.id, { draftCode: DRAFT });
+
+		const sent = bridge.runPlugin.mock.calls[0][0] as {
+			pluginCode: string;
+			pluginZipData: ArrayBuffer;
+			loadImports: boolean;
+		};
+		expect(sent.pluginCode).toBe(DRAFT);
+		expect(sent.loadImports).toBe(true);
+		const { unzipSync, strFromU8 } = await import('fflate');
+		const files = unzipSync(new Uint8Array(sent.pluginZipData));
+		expect(strFromU8(files['plugin.py'])).toBe(DRAFT);
+		expect(JSON.parse(strFromU8(files['fplugin.json'])).id).toBe(ownedManifest.id);
+	});
+
+	it('keeps the icon in a draft zip of a plugin that has one', async () => {
+		const { bridge, coordinator, plugin } = setup(true);
+		const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>';
+		plugin.manifest = { ...ownedManifest, schemaVersion: 2, icon: 'icon.svg' };
+		plugin.iconSvg = icon;
+		await coordinator.runWithOptions(ownedManifest.id, { draftCode: DRAFT });
+
+		const sent = bridge.runPlugin.mock.calls[0][0] as { pluginZipData: ArrayBuffer };
+		const { unzipSync, strFromU8 } = await import('fflate');
+		const files = unzipSync(new Uint8Array(sent.pluginZipData));
+		expect(strFromU8(files['icon.svg'])).toBe(icon);
+	});
+
+	it('runs the saved zip without scanning imports when there is no draft', async () => {
+		const { bridge, coordinator, plugin } = setup(true);
+		await coordinator.run(ownedManifest.id);
+		expect(bridge.runPlugin).toHaveBeenCalledWith(
+			expect.objectContaining({ pluginZipData: plugin.resolvedZipData, loadImports: false })
+		);
+	});
+
+	it('refuses a draft run for a plugin not made in this browser', async () => {
+		const { bridge, coordinator } = setup(false);
+		await expect(
+			coordinator.runWithOptions(ownedManifest.id, { draftCode: DRAFT })
+		).rejects.toThrow(/not made in this browser/);
+		expect(bridge.runPlugin).not.toHaveBeenCalled();
+	});
+
+	it('resolves script requirements on the standard worker', async () => {
+		const { bridge, coordinator } = setup(true);
+		await expect(coordinator.resolveScriptRequirements(DRAFT)).resolves.toEqual(['numpy']);
+		expect(bridge.initRuntime).toHaveBeenCalled();
+		expect(bridge.resolveImports).toHaveBeenCalledWith(expect.any(String), DRAFT);
+	});
+});
+
+describe('PluginCoordinator — cadnano_json input review', () => {
+	function setup(applyStrategy: PluginManifest['applyStrategy'], connectAcrossPaths: boolean) {
+		const manifest: PluginManifest = {
+			schemaVersion: 1,
+			id: 'cadnano-review',
+			name: 'Cadnano Review',
+			version: '1.0.0',
+			format: 'cadnano_json',
+			applyStrategy,
+			entrypoint: 'def run(ctx): pass',
+		};
+		const plugin = makePlugin(manifest);
+		const registry = {
+			get: vi.fn((id: string) => (id === manifest.id ? plugin : undefined)),
+			hasReservation: () => false,
+		} as const;
+		const bridge = {
+			runPlugin: vi.fn().mockResolvedValue({
+				logs: [],
+				artifacts: {},
+				pluginResult: null,
+				primaryArtifact: null,
+				mutationLog: null,
+			}),
+			terminate: vi.fn(),
+		};
+		const doc = new FoldnanoDocument('doc-cadnano-review', 'Plugin Doc');
+		// 672 bases fits both lattices: a warning, not an error, for a honeycomb region.
+		const part = Part.forType('HONEYCOMB', 'Original Part', undefined, 672);
+		doc.parts.push(part);
+		const vh0 = addLatticeVh(part, 0, 0);
+		const vh1 = addLatticeVh(part, 1, 0);
+		if (connectAcrossPaths) {
+			// VH0 strand 0 is a cadnano scaffold path, VH1 strand 0 a staple path: an error.
+			part.connectTwoOligos(part.createOligo(vh0, 0, 10), part.createOligo(vh1, 11, 20));
+		}
+		const region = part.getDefaultRegion();
+		const coordinator = new PluginCoordinator(
+			registry as never,
+			() => doc,
+			undefined,
+			() => region,
+			(() => bridge) as never
+		);
+		const review = vi.fn().mockResolvedValue(false);
+		coordinator.setCadnanoInputReviewer(review);
+		return { plugin, bridge, coordinator, review, manifest };
+	}
+
+	it('does not run when the user declines the review', async () => {
+		const { plugin, bridge, coordinator, review, manifest } = setup('replaceRegion', false);
+
+		await coordinator.run(manifest.id);
+
+		expect(review).toHaveBeenCalledTimes(1);
+		expect(review.mock.calls[0][1].map((i: { rule: string }) => i.rule)).toEqual([
+			'cadnano-lattice-length',
+		]);
+		expect(bridge.runPlugin).not.toHaveBeenCalled();
+		expect(plugin.status).toBe('active');
+	});
+
+	it('runs when the user accepts the review', async () => {
+		const { bridge, coordinator, review, manifest } = setup('replaceRegion', false);
+		review.mockResolvedValue(true);
+
+		await coordinator.run(manifest.id);
+
+		expect(bridge.runPlugin).toHaveBeenCalledTimes(1);
+	});
+
+	it('asks a read-only plugin only about errors', async () => {
+		const quiet = setup('previewOnly', false);
+		await quiet.coordinator.run(quiet.manifest.id);
+		expect(quiet.review).not.toHaveBeenCalled();
+		expect(quiet.bridge.runPlugin).toHaveBeenCalledTimes(1);
+
+		const broken = setup('previewOnly', true);
+		await broken.coordinator.run(broken.manifest.id);
+		expect(broken.review.mock.calls[0][1].map((i: { rule: string }) => i.rule)).toEqual([
+			'cadnano-strand-class',
+		]);
+	});
+
+	describe('remove', () => {
+		const manifest: PluginManifest = {
+			schemaVersion: 1,
+			id: 'removable',
+			name: 'Removable',
+			version: '1.0.0',
+			format: 'foldnano_json',
+			applyStrategy: 'replacePart',
+			entrypoint: 'def run(ctx): pass',
+		};
+
+		function setup() {
+			const plugin = makePlugin(manifest);
+			const registry = {
+				get: vi.fn((id: string) => (id === manifest.id ? plugin : undefined)),
+				hasReservation: () => false,
+				remove: vi.fn(() => true),
+			};
+			const bridge = {
+				runPlugin: vi.fn().mockResolvedValue({
+					logs: [],
+					artifacts: {},
+					pluginResult: null,
+					primaryArtifact: JSON.stringify(makeHoneycombPart('From Plugin').toJSON()),
+					mutationLog: null,
+				}),
+				terminate: vi.fn(),
+			};
+			const doc = new FoldnanoDocument('doc-remove', 'Remove Doc');
+			doc.parts.push(makeHoneycombPart('Original'));
+			const coordinator = new PluginCoordinator(
+				registry as never,
+				() => doc,
+				undefined,
+				() => null,
+				(() => bridge) as never
+			);
+			return { plugin, registry, coordinator };
+		}
+
+		it('refuses while the plugin runs, leaving it registered', () => {
+			const { plugin, registry, coordinator } = setup();
+			plugin.status = 'running';
+
+			expect(() => coordinator.remove(manifest.id)).toThrow(/currently running/);
+			expect(registry.remove).not.toHaveBeenCalled();
+		});
+
+		it('refuses while the plugin holds an unapplied result, then removes once it is discarded', async () => {
+			const { registry, coordinator } = setup();
+			await coordinator.run(manifest.id);
+			expect(coordinator.pendingApply?.pluginId).toBe(manifest.id);
+
+			expect(() => coordinator.remove(manifest.id)).toThrow(/unapplied result/);
+			expect(registry.remove).not.toHaveBeenCalled();
+
+			coordinator.cancelApply(manifest.id);
+			expect(coordinator.remove(manifest.id)).toBe(true);
+			expect(registry.remove).toHaveBeenCalledWith(manifest.id);
+		});
 	});
 });

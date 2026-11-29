@@ -1,7 +1,13 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { Part } from '$lib/model/Part';
-import { DesignRegion } from '$lib/model/Part/DesignRegion';
+import {
+	DesignRegion,
+	WireframeRegion,
+	type ReferenceGeometry,
+} from '$lib/model/Part/DesignRegion';
 import { Plane } from '$lib/model/Part/Plane.svelte';
+import { duplicateRegion } from '$lib/model/Part/duplicateRegion';
+import { splitRegionAtBp, type BpSplitResult } from '$lib/model/Part/splitRegionAtBp';
 import type { HistoryStack } from './history.svelte';
 
 export function addRegionAndPlaneCmd(
@@ -43,7 +49,7 @@ export function splitRegionCmd(
 	splitAfterVhId: string,
 	label = 'Split region'
 ): void {
-	historyStack.snapshotTx(label, () => {
+	historyStack.partSnapshotTx(label, part, () => {
 		const region = part.getRegionById(regionId);
 		if (!region) return;
 		const plane = part.getPlaneById(region.planeId);
@@ -81,6 +87,69 @@ export function splitRegionCmd(
 	});
 }
 
+/** Splits a lattice region along the helix axis at bp `cut` (see `splitRegionAtBp`). Throws an
+ * `InvalidOperationError`, leaving the design as it was, when the cut isn't allowed. */
+export function splitRegionAtBpCmd(
+	historyStack: HistoryStack,
+	part: Part,
+	regionId: string,
+	cut: number,
+	label = 'Split region'
+): BpSplitResult {
+	return historyStack.partSnapshotTx(label, part, () => splitRegionAtBp(part, regionId, cut));
+}
+
+/** Adds an independent copy of the region (its plane, helices and strands) right after it.
+ * Returns the new region, or null if the region no longer exists. */
+export function duplicateRegionCmd(
+	historyStack: HistoryStack,
+	part: Part,
+	regionId: string,
+	label = 'Duplicate region'
+): DesignRegion | null {
+	if (!part.getRegionById(regionId)) return null;
+	return historyStack.snapshotTx(label, () => duplicateRegion(part, regionId));
+}
+
+/** Moves a region to `toIndex` in the part's region order (strand-view row order). */
+export function moveRegionCmd(
+	historyStack: HistoryStack,
+	part: Part,
+	regionId: string,
+	toIndex: number,
+	label = 'Move region'
+): void {
+	const before = part.regions.map((r) => r.id);
+	const from = before.indexOf(regionId);
+	if (from < 0 || from === Math.max(0, Math.min(before.length - 1, toIndex))) return;
+	historyStack.tx(label, (rec) => {
+		part.moveRegion(regionId, toIndex);
+		rec.regionOrder(
+			part,
+			before,
+			part.regions.map((r) => r.id)
+		);
+	});
+}
+
+export function setRegionReferenceGeometryCmd(
+	historyStack: HistoryStack,
+	part: Part,
+	regionId: string,
+	geometry: ReferenceGeometry | undefined,
+	label = 'Set reference geometry'
+): void {
+	const region = part.getRegionById(regionId);
+	if (!(region instanceof WireframeRegion)) {
+		throw new Error(`Region ${regionId} is not a wireframe region`);
+	}
+	const before = region.referenceGeometry;
+	historyStack.tx(label, (rec) => {
+		rec.regionReferenceGeometry(part, regionId, before, geometry);
+		part.setRegionReferenceGeometry(regionId, geometry);
+	});
+}
+
 export function changeRegionLengthCmd(
 	historyStack: HistoryStack,
 	region: DesignRegion,
@@ -88,7 +157,9 @@ export function changeRegionLengthCmd(
 	label = 'Change region length'
 ): void {
 	if (deltaLength === 0) return;
-	historyStack.snapshotTx(label, () => {
+	const part = region.inPart;
+	if (!part) throw new Error(`Region ${region.id} is not attached to a Part`);
+	historyStack.partSnapshotTx(label, part, () => {
 		region.increaseVhsLengthBy(deltaLength);
 	});
 }

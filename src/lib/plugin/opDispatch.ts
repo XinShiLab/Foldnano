@@ -1,7 +1,7 @@
 /**
- * opDispatch — single source of truth for the foldnano_mini op vocabulary.
+ * opDispatch — single source of truth for the foldnano.edit op vocabulary.
  *
- * The Python `foldnano_mini` package emits a JSON-serialisable list of ops
+ * The Python `foldnano.edit` package emits a JSON-serialisable list of ops
  * (`MutationOp[]`) when a plugin runs. The host-side replayer in
  * `ResultApplicator` calls `dispatchOp(op, part)` for each op inside a single
  * `historyStack.snapshotTx`, producing one undo step for the whole run.
@@ -28,13 +28,30 @@ import {
 	DesignRegion,
 	LatticedDesignRegion,
 	type DesignRegionJSON,
+	type ReferenceGeometry,
 	type RegionKind,
 } from '$lib/model/Part/DesignRegion';
 import { Plane, type PlaneVec3 } from '$lib/model/Part/Plane.svelte';
-import type { VirtualHelixFrame } from '$lib/model/geometry3d/dnaGeometry';
+import { MIRROR_EDIT_ERROR } from '$lib/model/Part/Part.svelte';
+import {
+	addRepeatInstance,
+	createRepeatGroup,
+	deleteRepeatGroup,
+	detachRepeatGroup,
+	removeRepeatInstance,
+	syncRepeatGroups,
+} from '$lib/model/Part/repeatGroups';
+import { checkReferenceGeometryShape } from '$lib/model/checks/shape/foldnanoJsonShape';
+import { InvalidOperationError } from '$lib/errors';
+import {
+	isRightHandedBasis,
+	normalizeFrame,
+	type Vec3,
+	type VirtualHelixFrame,
+} from '$lib/model/geometry3d/dnaGeometry';
 
 // ---------------------------------------------------------------------------
-// Op shapes (mirror the Python foldnano_mini.mutations module)
+// Op shapes (mirror the Python foldnano.edit.mutations module)
 // ---------------------------------------------------------------------------
 
 export type MutationOp =
@@ -43,8 +60,11 @@ export type MutationOp =
 	| SetOligoIsScaffoldOp
 	| SetSegmentModificationOp
 	| SetSlotSequenceOp
+	| SetOligoSequenceOp
+	| SetSegmentSequenceOp
 	| SetSlotSkipOp
 	| SetSlotInsertionOp
+	| AddSkipOrInsertionOp
 	| CreateSegmentOp
 	| ConnectOp
 	| RemoveSegmentOp
@@ -54,14 +74,19 @@ export type MutationOp =
 	| RemoveVhsOp
 	| BreakOligoOp
 	| MoveTerminusOp
-	| SetVhLengthOp
 	| SetRegionMaxBaseOp
 	| MoveLatticeVhOp
 	| AddFreeformVhOp
 	| ReorderVhOp
 	| TransformPlaneOp
 	| AddRegionAndPlaneOp
-	| SplitRegionOp;
+	| SplitRegionOp
+	| SetRegionReferenceGeometryOp
+	| CreateRepeatGroupOp
+	| AddRepeatInstanceOp
+	| RemoveRepeatInstanceOp
+	| DetachRepeatGroupOp
+	| DeleteRepeatGroupOp;
 
 interface SetOligoColorOp {
 	op: 'set_oligo_color';
@@ -97,6 +122,22 @@ interface SetSlotSequenceOp {
 	seq: string;
 }
 
+/** Whole-oligo write, 5'→3'; the opposite strand is left as it is. */
+interface SetOligoSequenceOp {
+	op: 'set_oligo_sequence';
+	oligoId: string;
+	sequence: string;
+	/** Circular oligos only: the segment whose 5' end the sequence starts at. */
+	startSegmentId?: string | null;
+}
+
+interface SetSegmentSequenceOp {
+	op: 'set_segment_sequence';
+	oligoId: string;
+	segmentId: string;
+	sequence: string;
+}
+
 interface SetSlotSkipOp {
 	op: 'set_slot_skip';
 	oligoId: string;
@@ -111,6 +152,14 @@ interface SetSlotInsertionOp {
 	segmentId: string;
 	bpIndex: number;
 	insertion: string;
+}
+
+/** The skip and insert tools: `count` -1 adds a skip, n > 0 adds n inserted bases, on both strands. */
+interface AddSkipOrInsertionOp {
+	op: 'add_skip_or_insertion';
+	segmentId: string;
+	bpIndex: number;
+	count: number;
 }
 
 interface CreateSegmentOp {
@@ -135,6 +184,8 @@ interface RemoveSegmentOp {
 	op: 'remove_segment';
 	oligoId: string;
 	segmentId: string;
+	/** Id for the oligo split off downstream of the removed segment, if any. */
+	newOligoId?: string;
 }
 
 interface RemoveOligoOp {
@@ -148,7 +199,6 @@ interface AddVhAtCoordsOp {
 	row: number;
 	col: number;
 	newVhId: string;
-	length?: number;
 }
 
 interface SetVhLocalFrameOp {
@@ -168,7 +218,7 @@ interface BreakOligoOp {
 	segmentId: string;
 	atIndex: number;
 	newOligoId: string;
-	/** Python-allocated id for the new sub-segment created on mid-segment splits (mirror only). */
+	/** Id for the sub-segment a mid-segment break creates. */
 	newSegmentId?: string;
 }
 
@@ -177,12 +227,6 @@ interface MoveTerminusOp {
 	segmentId: string;
 	end: '5' | '3';
 	toIndex: number;
-}
-
-interface SetVhLengthOp {
-	op: 'set_vh_length';
-	vhId: string;
-	length: number;
 }
 
 interface SetRegionMaxBaseOp {
@@ -205,7 +249,6 @@ interface AddFreeformVhOp {
 	origin: [number, number, number];
 	axis: [number, number, number];
 	radial0: [number, number, number];
-	length?: number;
 }
 
 interface ReorderVhOp {
@@ -250,6 +293,44 @@ interface SplitRegionOp {
 	newRegionId: string;
 }
 
+interface SetRegionReferenceGeometryOp {
+	op: 'set_region_reference_geometry';
+	regionId: string;
+	geometry: ReferenceGeometry | null;
+}
+
+interface CreateRepeatGroupOp {
+	op: 'create_repeat_group';
+	groupId: string;
+	instanceId: string;
+	name: string;
+	oligoIds: string[];
+	bpOffset: number;
+}
+
+interface AddRepeatInstanceOp {
+	op: 'add_repeat_instance';
+	groupId: string;
+	instanceId: string;
+	bpOffset: number;
+}
+
+interface RemoveRepeatInstanceOp {
+	op: 'remove_repeat_instance';
+	groupId: string;
+	instanceId: string;
+}
+
+interface DetachRepeatGroupOp {
+	op: 'detach_repeat_group';
+	groupId: string;
+}
+
+interface DeleteRepeatGroupOp {
+	op: 'delete_repeat_group';
+	groupId: string;
+}
+
 // ---------------------------------------------------------------------------
 // Lookup helpers
 // ---------------------------------------------------------------------------
@@ -278,6 +359,14 @@ function findVh(part: Part, vhId: string): VirtualHelix {
 	const vh = part.virtualHelices.find((v) => v.id === vhId);
 	if (!vh) throw new Error(`VirtualHelix ${vhId} not found`);
 	return vh;
+}
+
+function assertRightHandedPlane(opName: string, u: Vec3, v: Vec3, normal: Vec3): void {
+	if (!isRightHandedBasis(u, v, normal)) {
+		throw new Error(
+			`${opName}: the plane basis is mirrored (u × v must point along normal); its helices would twist the wrong way in 3D and export`
+		);
+	}
 }
 
 function assertVhIdAvailable(part: Part, vhId: string): void {
@@ -317,6 +406,7 @@ export interface DispatchOptions {
  */
 export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions = {}): void {
 	const { activeRegionId } = options;
+	assertNotMirrorTarget(op, part);
 
 	switch (op.op) {
 		case 'set_oligo_color': {
@@ -356,6 +446,19 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 			slot.seq = op.seq;
 			return;
 		}
+		case 'set_oligo_sequence': {
+			const oligo = findOligo(part, op.oligoId);
+			guardOligoInRegion(part, oligo, activeRegionId);
+			const start = op.startSegmentId ? findSegment(part, op.startSegmentId) : null;
+			part.setOligoSequence(oligo, op.sequence, start);
+			return;
+		}
+		case 'set_segment_sequence': {
+			const seg = findSegment(part, op.segmentId);
+			guardVhInRegion(part, seg.inVirtualHelix.regionId, activeRegionId);
+			part.setSegmentSequence(seg, op.sequence);
+			return;
+		}
 		case 'set_slot_skip': {
 			const seg = findSegment(part, op.segmentId);
 			guardVhInRegion(part, seg.inVirtualHelix.regionId, activeRegionId);
@@ -392,6 +495,15 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 			compSlot.seq = op.insertion.length === 1 ? 'N' : 'N'.repeat(op.insertion.length);
 			return;
 		}
+		case 'add_skip_or_insertion': {
+			const seg = findSegment(part, op.segmentId);
+			guardVhInRegion(part, seg.inVirtualHelix.regionId, activeRegionId);
+			if (!Number.isInteger(op.count) || op.count === 0 || op.count < -1) {
+				throw new Error(`add_skip_or_insertion: count must be -1 or a positive integer`);
+			}
+			seg.addSkipOrInsertion(op.bpIndex, op.count);
+			return;
+		}
 		case 'create_segment': {
 			const vh = findVh(part, op.vhId);
 			guardVhInRegion(part, vh.regionId, activeRegionId);
@@ -421,7 +533,7 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 			guardVhInRegion(part, seg.inVirtualHelix.regionId, activeRegionId);
 			const oligo = seg.oligo;
 			if (!oligo) throw new Error(`remove_segment: segment ${seg.id} has no owning oligo`);
-			part.removeSegmentFromOligo(oligo, seg);
+			part.removeSegmentFromOligo(oligo, seg, { newOligoId: op.newOligoId });
 			return;
 		}
 		case 'remove_oligo': {
@@ -444,14 +556,15 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 				);
 			}
 			assertVhIdAvailable(part, op.newVhId);
-			const vh = region.addVhAtCoords(part, op.col, op.row, op.newVhId);
-			if (op.length != null) vh.length = op.length;
+			region.addVhAtCoords(part, op.col, op.row, op.newVhId);
 			return;
 		}
 		case 'set_vh_local_frame': {
 			const vh = findVh(part, op.vhId);
 			guardVhInRegion(part, vh.regionId, activeRegionId);
-			vh.localFrame = (op.localFrame ?? undefined) as VirtualHelixFrame | undefined;
+			vh.localFrame = op.localFrame
+				? normalizeFrame(op.localFrame as unknown as VirtualHelixFrame)
+				: undefined;
 			return;
 		}
 		case 'remove_vhs': {
@@ -472,7 +585,11 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 			const oligo = findOligo(part, op.oligoId);
 			guardOligoInRegion(part, oligo, activeRegionId);
 			const seg = findSegment(part, op.segmentId);
-			part.breakOligoAt(oligo, seg, op.atIndex, { newOligoId: op.newOligoId });
+			if (op.newSegmentId) assertSegmentIdAvailable(part, op.newSegmentId);
+			part.breakOligoAt(oligo, seg, op.atIndex, {
+				newOligoId: op.newOligoId,
+				newSegmentId: op.newSegmentId,
+			});
 			return;
 		}
 		case 'move_terminus': {
@@ -480,12 +597,6 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 			guardVhInRegion(part, seg.inVirtualHelix.regionId, activeRegionId);
 			const end = op.end === '5' ? seg.fivePrime : seg.threePrime;
 			part.moveOligoTerminusTo(end, op.toIndex);
-			return;
-		}
-		case 'set_vh_length': {
-			const vh = findVh(part, op.vhId);
-			guardVhInRegion(part, vh.regionId, activeRegionId);
-			vh.length = op.length;
 			return;
 		}
 		case 'set_region_max_base': {
@@ -538,14 +649,15 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 				);
 			}
 			assertVhIdAvailable(part, op.newVhId);
-			const vh = part.addVirtualHelix({ id: op.newVhId });
-			vh.length = op.length ?? region.maxBase;
-			vh.regionId = op.regionId;
-			vh.localFrame = {
+			const localFrame = normalizeFrame({
 				origin: { x: op.origin[0], y: op.origin[1], z: op.origin[2] },
 				axis: { x: op.axis[0], y: op.axis[1], z: op.axis[2] },
 				radial0: { x: op.radial0[0], y: op.radial0[1], z: op.radial0[2] },
-			};
+			});
+			const vh = part.addVirtualHelix({ id: op.newVhId });
+			vh.length = region.maxBase;
+			vh.regionId = op.regionId;
+			vh.localFrame = localFrame;
 			if (!region.vhOrder.includes(op.newVhId)) region.vhOrder.push(op.newVhId);
 			part.syncListRows();
 			return;
@@ -558,6 +670,7 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 		}
 		case 'transform_plane': {
 			if (!part.getPlaneById(op.planeId)) throw new Error(`Plane ${op.planeId} not found`);
+			assertRightHandedPlane('transform_plane', op.u, op.v, op.normal);
 			part.setPlaneTransform(op.planeId, {
 				origin: op.origin,
 				u: op.u,
@@ -567,6 +680,7 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 			return;
 		}
 		case 'add_region_and_plane': {
+			assertRightHandedPlane('add_region_and_plane', op.planeU, op.planeV, op.planeNormal);
 			const plane = Plane.fromJSON({
 				id: op.planeId,
 				name: op.planeName,
@@ -621,6 +735,53 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 			part.syncListRows();
 			return;
 		}
+		case 'set_region_reference_geometry': {
+			if (activeRegionId && op.regionId !== activeRegionId) {
+				throw new Error(
+					`set_region_reference_geometry targets region ${regionLabel(part, op.regionId)} but active region is ${regionLabel(part, activeRegionId)}`
+				);
+			}
+			const region = part.getRegionById(op.regionId);
+			if (!region) throw new Error(`Region ${op.regionId} not found`);
+			const geometry = op.geometry ?? undefined;
+			checkReferenceGeometryShape({
+				id: region.id,
+				kind: region.kind,
+				referenceGeometry: geometry,
+			});
+			part.setRegionReferenceGeometry(op.regionId, geometry);
+			return;
+		}
+		case 'create_repeat_group': {
+			const oligos = op.oligoIds.map((id) => findOligo(part, id));
+			for (const oligo of oligos) guardOligoInRegion(part, oligo, activeRegionId);
+			createRepeatGroup(part, oligos, op.bpOffset, {
+				groupId: op.groupId,
+				instanceId: op.instanceId,
+				name: op.name,
+			});
+			return;
+		}
+		case 'add_repeat_instance': {
+			guardRepeatGroupInRegion(part, op.groupId, activeRegionId);
+			addRepeatInstance(part, op.groupId, op.bpOffset, op.instanceId);
+			return;
+		}
+		case 'remove_repeat_instance': {
+			guardRepeatGroupInRegion(part, op.groupId, activeRegionId);
+			removeRepeatInstance(part, op.groupId, op.instanceId);
+			return;
+		}
+		case 'detach_repeat_group': {
+			guardRepeatGroupInRegion(part, op.groupId, activeRegionId);
+			detachRepeatGroup(part, op.groupId);
+			return;
+		}
+		case 'delete_repeat_group': {
+			guardRepeatGroupInRegion(part, op.groupId, activeRegionId);
+			deleteRepeatGroup(part, op.groupId);
+			return;
+		}
 		default: {
 			const _exhaustive: never = op;
 			throw new Error(`Unknown op kind: ${(_exhaustive as { op: string }).op}`);
@@ -629,8 +790,95 @@ export function dispatchOp(op: MutationOp, part: Part, options: DispatchOptions 
 }
 
 // ---------------------------------------------------------------------------
-// Region-scope guards
+// Log replay
 // ---------------------------------------------------------------------------
+
+const REPEAT_GROUP_OPS: ReadonlySet<MutationOp['op']> = new Set([
+	'create_repeat_group',
+	'add_repeat_instance',
+	'remove_repeat_instance',
+	'detach_repeat_group',
+	'delete_repeat_group',
+]);
+
+/** Ops that change an oligo's attributes or bases, never positions; mirrors can't fail to follow. */
+const ATTRIBUTE_OPS: ReadonlySet<MutationOp['op']> = new Set([
+	'set_oligo_color',
+	'set_oligo_name',
+	'set_oligo_is_scaffold',
+	'set_segment_modification',
+	'set_slot_sequence',
+]);
+
+/** A log op that failed on replay: its position in the log, and why. */
+export class MutationReplayError extends Error {
+	constructor(
+		readonly opIndex: number,
+		readonly op: MutationOp,
+		readonly reason: string
+	) {
+		super(`op ${opIndex} (${op.op}): ${reason}`);
+		this.name = 'MutationReplayError';
+	}
+}
+
+/**
+ * Replay a `foldnano_edit` mutation log onto `part`, op by op.
+ *
+ * Mirrors are re-synced after every op that can move them, because the Python side rebuilds
+ * them after each op too: a later op may use space a mirror just left. Attribute writes wait
+ * for the enclosing transaction's sync. The caller wraps this in `historyStack.snapshotTx`.
+ * Throws `MutationReplayError` naming the op that failed, including a mirror that couldn't
+ * be rebuilt after it.
+ */
+export function replayMutationLog(
+	part: Part,
+	log: readonly MutationOp[],
+	options: DispatchOptions = {}
+): void {
+	log.forEach((op, i) => {
+		try {
+			dispatchOp(op, part, options);
+			if (
+				REPEAT_GROUP_OPS.has(op.op) ||
+				(part.repeatGroups.length > 0 && !ATTRIBUTE_OPS.has(op.op))
+			) {
+				syncRepeatGroups(part);
+			}
+		} catch (err) {
+			throw new MutationReplayError(i, op, err instanceof Error ? err.message : String(err));
+		}
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Mirror and region-scope guards
+// ---------------------------------------------------------------------------
+
+/** Mirrors are regenerated from their originals, never edited (docs/repeat-units.md). */
+function assertNotMirrorTarget(op: MutationOp, part: Part): void {
+	const targets: (Oligo | null | undefined)[] = [];
+	if ('oligoId' in op) targets.push(part.getOligoById(op.oligoId));
+	if ('segmentId' in op) targets.push(part.getSegmentById(op.segmentId)?.oligo);
+	if (op.op === 'connect') {
+		targets.push(part.getSegmentById(op.fromSegmentId)?.oligo);
+		targets.push(part.getSegmentById(op.toSegmentId)?.oligo);
+	}
+	if (targets.some((oligo) => oligo?.isMirror)) {
+		throw new InvalidOperationError(MIRROR_EDIT_ERROR);
+	}
+}
+
+function guardRepeatGroupInRegion(
+	part: Part,
+	groupId: string,
+	activeRegionId: string | null | undefined
+): void {
+	if (!activeRegionId) return;
+	for (const oligo of part.oligos) {
+		if (oligo.repeatGroupId === groupId) guardOligoInRegion(part, oligo, activeRegionId);
+	}
+}
 
 function guardVhInRegion(
 	part: Part,

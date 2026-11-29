@@ -2,7 +2,7 @@
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { LoaderCircle, GitMerge, AlertTriangle, Check } from '@lucide/svelte';
-	import { toast } from 'svelte-sonner';
+	import { notify } from '$lib/notifications/notify.svelte';
 	import { getFileContent } from '$lib/services/github/api';
 	import { githubMetadataStore, githubExplorerStateStore } from '$lib/services/storage';
 	import { getEditorDocumentSession } from '../context/EditorDocumentSession.svelte';
@@ -13,7 +13,7 @@
 	} from '$lib/services/github/diff';
 	import DiffHunkRow from './DiffHunk.svelte';
 	import FoldnanoDocument from '$lib/model/document.svelte';
-	import { DocumentFormatError } from '$lib/model/documentFormat';
+	import { DocumentFormatError, stringifyDesignFile } from '$lib/model/documentFormat';
 
 	interface Props {
 		open: boolean;
@@ -120,7 +120,7 @@
 		try {
 			// Local version from persisted working copy
 			const snapshot = await session.storageManager.loadDocument(docId);
-			localText = snapshot ? JSON.stringify(snapshot, null, 2) : '';
+			localText = snapshot ? stringifyDesignFile(snapshot, 2) : '';
 
 			if (isNewFile) {
 				// No remote version — show all-added diff (empty remote vs full local).
@@ -136,7 +136,8 @@
 				fileMeta!.branch
 			);
 			const decoded = atob(file.content.replace(/\s/g, ''));
-			remoteText = JSON.stringify(JSON.parse(decoded), null, 2);
+			// Older files still carry a name; it isn't part of what a commit writes, so leave it out.
+			remoteText = stringifyDesignFile(JSON.parse(decoded) as object, 2);
 			remoteCommitSha = file.sha.slice(0, 7);
 		} catch (e) {
 			error = (e as Error).message || 'Failed to load versions';
@@ -152,7 +153,7 @@
 		try {
 			await session.overwriteGitHubWithLocal('Resolve conflict: keep local version');
 			open = false;
-			toast.success('Local version committed to GitHub');
+			notify.success('Local version committed to GitHub', { history: true });
 		} catch (e) {
 			error = (e as Error).message || 'Commit failed';
 		} finally {
@@ -172,7 +173,7 @@
 				return;
 			}
 			open = false;
-			toast.success('Remote version pulled');
+			notify.success('Remote version pulled', { history: true });
 		} catch (e) {
 			error = (e as Error).message || 'Pull failed';
 		} finally {
@@ -213,7 +214,9 @@
 				return;
 			}
 			open = false;
-			toast.success('Conflict resolved — review the document and commit when ready');
+			notify.success('Conflict resolved — review the document and commit when ready', {
+				history: true,
+			});
 		});
 	}
 </script>

@@ -1,0 +1,35 @@
+{
+	"updatedThrough": "2026-11-29",
+	"countries": [
+		{
+			"code": "BE",
+			"numeric": "056",
+			"band": 2,
+			"firstSeen": "2026-11"
+		},
+		{
+			"code": "CN",
+			"numeric": "156",
+			"band": 1,
+			"firstSeen": "2026-11"
+		},
+		{
+			"code": "IE",
+			"numeric": "372",
+			"band": 1,
+			"firstSeen": "2026-11"
+		},
+		{
+			"code": "NL",
+			"numeric": "528",
+			"band": 2,
+			"firstSeen": "2026-11"
+		},
+		{
+			"code": "US",
+			"numeric": "840",
+			"band": 1,
+			"firstSeen": "2026-11"
+		}
+	]
+}

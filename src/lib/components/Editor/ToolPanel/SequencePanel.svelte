@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { FILTER_TOGGLE_CLASS, SCAF_TOGGLE_CLASS, STAP_TOGGLE_CLASS } from './filterToggleClasses';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import * as Select from '$lib/components/ui/select/index.js';
@@ -14,6 +15,8 @@
 	import { help } from '$lib/components/help/help';
 	import type { Part } from '$lib/model/Part';
 	import { clearPartSequenceCmd } from '../../../commands/strands';
+	import { emptyFillTargets, fillEmptyAndHighlight } from '$lib/canvasEditor/tools/sequenceFill';
+	import { DNA_BASES, type DnaBase } from '$lib/model/Part/fillEmptySequence';
 
 	type Props = {
 		part: Part;
@@ -22,18 +25,38 @@
 
 	const ctx = getEditorViewContext();
 
-	let selectedSeqType = $state<'random' | 'preset' | 'custom' | 'remove'>('random');
+	type SeqTab = 'random' | 'preset' | 'custom' | 'remove';
+	type CustomKind = 'sequence' | 'base';
 
-	const setSelectedSeqType = (type: 'random' | 'preset' | 'custom' | 'remove') => {
+	// The click mode outlives this panel, so reopen on the tab that matches it.
+	const TAB_FOR_MODE = {
+		RANDOM: 'random',
+		BASE: 'custom',
+		SEQ: 'custom',
+		REMOVE: 'remove',
+	} as const;
+	let selectedSeqType = $state<SeqTab>(TAB_FOR_MODE[ctx.strandViewContext.sequenceContext.mode]);
+	let customKind = $state<CustomKind>(
+		ctx.strandViewContext.sequenceContext.mode === 'BASE' ? 'base' : 'sequence'
+	);
+
+	const setSelectedSeqType = (type: SeqTab) => {
 		ctx.strandViewContext.sequenceContext.fillResults = [];
 		selectedSeqType = type;
-		if (type === 'preset' || type === 'custom') {
+		if (type === 'custom') {
+			ctx.strandViewContext.sequenceContext.mode = customKind === 'base' ? 'BASE' : 'SEQ';
+		} else if (type === 'preset') {
 			ctx.strandViewContext.sequenceContext.mode = 'SEQ';
 		} else if (type === 'random') {
 			ctx.strandViewContext.sequenceContext.mode = 'RANDOM';
 		} else if (type === 'remove') {
 			ctx.strandViewContext.sequenceContext.mode = 'REMOVE';
 		}
+	};
+
+	const setCustomKind = (kind: CustomKind) => {
+		customKind = kind;
+		setSelectedSeqType('custom');
 	};
 
 	const isAllScaffoldSequenceLocked = $derived.by(() => {
@@ -74,7 +97,7 @@
 		presetSequences.find((f) => f.value === selectedPreset)?.label ?? 'Select a preset'
 	);
 
-	let customSequence = $state<string>('');
+	let customSequence = $state<string>(ctx.strandViewContext.sequenceContext.sequence);
 
 	const setCustomSequence = (seq: string) => {
 		customSequence = seq.replace(/[^ATCG]/gi, '').toUpperCase();
@@ -109,6 +132,29 @@
 	// console.log('testSeq:', await testSeq.text());
 
 	const strandCtx = $derived(ctx.strandViewContext);
+
+	const emptyFillScope = $derived(strandCtx.selected.ends.size > 0 ? 'selected' : 'design');
+	const emptyFillSegments = $derived(part ? emptyFillTargets(part, strandCtx) : []);
+	const emptyNtCount = $derived(
+		emptyFillSegments.reduce((sum, segment) => sum + segment.emptyNucleotideCount, 0)
+	);
+	const fillEmptyNts = () => {
+		if (!part) return;
+		fillEmptyAndHighlight(part, emptyFillSegments, strandCtx, ctx.historyStack);
+	};
+
+	// One base is for staple overhangs and spacers, so the scaffold is never a target here.
+	const baseFillSegments = $derived(
+		part ? emptyFillTargets(part, strandCtx, { staplesOnly: true }) : []
+	);
+	const baseFillNtCount = $derived(
+		baseFillSegments.reduce((sum, segment) => sum + segment.emptyNucleotideCount, 0)
+	);
+	const fillEmptyWithBase = () => {
+		if (!part) return;
+		const { base } = strandCtx.sequenceContext;
+		fillEmptyAndHighlight(part, baseFillSegments, strandCtx, ctx.historyStack, base);
+	};
 </script>
 
 <!-- Scaffold/Staple Filter -->
@@ -116,7 +162,7 @@
 	<ToggleGroup.Root type="multiple" variant="outline" bind:value={strandCtx.selectionToggles}>
 		<ToggleGroup.Item
 			value="SCAF"
-			class="w-12 text-xs text-sky-800 hover:text-sky-800 data-[state=on]:text-sky-800"
+			class={SCAF_TOGGLE_CLASS}
 			{@attach help({
 				key: 'c',
 				title: 'Scaffold',
@@ -127,7 +173,7 @@
 		</ToggleGroup.Item>
 		<ToggleGroup.Item
 			value="STAP"
-			class="w-12 text-xs text-red-800 hover:text-red-800 data-[state=on]:text-red-800"
+			class={STAP_TOGGLE_CLASS}
 			{@attach help({
 				key: 't',
 				title: 'Staples',
@@ -142,6 +188,7 @@
 	<ToggleGroup.Root type="multiple" variant="outline" bind:value={strandCtx.selectionToggles}>
 		<ToggleGroup.Item
 			value="SEGMENT"
+			class={FILTER_TOGGLE_CLASS}
 			{@attach help({
 				key: 'd',
 				title: 'Segments',
@@ -152,6 +199,7 @@
 		</ToggleGroup.Item>
 		<ToggleGroup.Item
 			value="OLIGO"
+			class={FILTER_TOGGLE_CLASS}
 			{@attach help({
 				key: 'o',
 				title: 'Oligos',
@@ -167,7 +215,11 @@
 </div>
 <!-- scaffold sequence lock -->
 <div class="my-auto flex-shrink overflow-clip text-sm text-nowrap text-muted-foreground">
-	{#if isAllScaffoldSequenceLocked}
+	{#if !part?.hasScaffold}
+		<span title="No scaffold is set. Right-click an oligo and choose Set as Scaffold."
+			>No scaffold set</span
+		>
+	{:else if isAllScaffoldSequenceLocked}
 		<span class="text-green-600"
 			><Check size={16} strokeWidth={3} class="inline" /> Scaffold Sequence</span
 		>
@@ -177,37 +229,37 @@
 	{/if}
 </div>
 
-<RadioGroup.Root
-	bind:value={
-		() => (ctx.strandViewContext.sequenceContext.fillType === 'ONLY_EMPTY' ? 'empty' : 'all'),
-		(v) => {
-			ctx.strandViewContext.sequenceContext.fillType = v === 'empty' ? 'ONLY_EMPTY' : 'WHOLE';
+{#if ctx.strandViewContext.sequenceContext.mode !== 'BASE'}
+	<RadioGroup.Root
+		bind:value={
+			() => (ctx.strandViewContext.sequenceContext.fillType === 'ONLY_EMPTY' ? 'empty' : 'all'),
+			(v) => {
+				ctx.strandViewContext.sequenceContext.fillType = v === 'empty' ? 'ONLY_EMPTY' : 'WHOLE';
+			}
 		}
-	}
-	class="my-2 flex flex-col rounded-md border p-2"
->
-	<div class="flex items-center space-x-2">
-		<RadioGroup.Item value="all" id="r1" />
-		<Label for="r1" class="text-xs">Update the entire sequence</Label>
-	</div>
-	<div class="flex items-center space-x-2">
-		<RadioGroup.Item value="empty" id="r2" />
-		<Label for="r2" class="text-xs">Fill only the empty parts</Label>
-	</div>
-	<!-- <div class="flex items-center space-x-2">
+		class="my-2 flex flex-col rounded-md border p-2"
+	>
+		<div class="flex items-center space-x-2">
+			<RadioGroup.Item value="all" id="r1" />
+			<Label for="r1" class="text-xs">Update the entire sequence</Label>
+		</div>
+		<div class="flex items-center space-x-2">
+			<RadioGroup.Item value="empty" id="r2" />
+			<Label for="r2" class="text-xs">Fill only the empty parts</Label>
+		</div>
+		<!-- <div class="flex items-center space-x-2">
     <RadioGroup.Item value="compact" id="r3" />
     <Label for="r3">Compact</Label>
   </div> -->
-</RadioGroup.Root>
+	</RadioGroup.Root>
+{/if}
 
 <ToggleGroup.Root
 	size="sm"
 	variant="outline"
 	type="single"
 	class="w-full "
-	bind:value={
-		() => selectedSeqType, (v) => setSelectedSeqType(v as 'random' | 'preset' | 'custom' | 'remove')
-	}
+	bind:value={() => selectedSeqType, (v) => v && setSelectedSeqType(v as SeqTab)}
 >
 	<ToggleGroup.Item value="random" aria-label="Toggle bold" class="text-xs">
 		Random
@@ -243,6 +295,26 @@
 				The complementary strand will be updated
 			</p>
 		</div>
+		<div class="mt-4 flex flex-col gap-1 border-t border-border pt-3">
+			<Button
+				size="sm"
+				variant="outline"
+				disabled={emptyNtCount === 0}
+				onclick={fillEmptyNts}
+				{@attach help({
+					title: 'Fill empty nucleotides',
+					text: 'Give every empty (N) nucleotide a random base, in the selected strands or, with nothing selected, the whole design. Assigned bases are never changed, and a base opposite an existing sequence takes its complement. The scaffold is only written when it is a target itself.',
+				})}
+			>
+				{#if emptyNtCount === 0}
+					No empty nucleotides
+				{:else}
+					Fill {emptyNtCount.toLocaleString()} empty nt in {emptyFillScope === 'selected'
+						? 'selection'
+						: 'design'}
+				{/if}
+			</Button>
+		</div>
 	{:else if selectedSeqType === 'preset'}
 		<Select.Root
 			type="single"
@@ -274,20 +346,81 @@
 			</p>
 		</div>
 	{:else if selectedSeqType === 'custom'}
-		<div class="flex w-full max-w-sm flex-col gap-1.5">
-			<Label for="custom-sequence" class="text-xs">Custom Sequence</Label>
-			<Textarea
-				class="max-h-60 overflow-y-auto text-xs!"
-				placeholder="Enter your custom sequence here"
-				bind:value={() => customSequence, (v) => setCustomSequence(v)}
-			/>
-		</div>
-		<div class="mt-4 text-xs text-muted-foreground">
-			<p>
-				Click to fill. <br />
-				The complementary strand will be updated
-			</p>
-		</div>
+		<ToggleGroup.Root
+			type="single"
+			variant="outline"
+			size="sm"
+			class="mb-2 w-full"
+			bind:value={() => customKind, (v) => v && setCustomKind(v as CustomKind)}
+		>
+			<ToggleGroup.Item value="sequence" class="text-xs">Sequence</ToggleGroup.Item>
+			<ToggleGroup.Item value="base" class="text-xs">One base</ToggleGroup.Item>
+		</ToggleGroup.Root>
+		{#if customKind === 'base'}
+			<div class="flex flex-col gap-1">
+				<Label class="text-xs">Base</Label>
+				<ToggleGroup.Root
+					type="single"
+					variant="outline"
+					size="sm"
+					class="w-full"
+					bind:value={
+						() => strandCtx.sequenceContext.base,
+						(v) => {
+							if (v) strandCtx.sequenceContext.base = v as DnaBase;
+						}
+					}
+				>
+					{#each DNA_BASES as base (base)}
+						<ToggleGroup.Item value={base} aria-label={`Fill with ${base}`} class="font-mono">
+							{base}
+						</ToggleGroup.Item>
+					{/each}
+				</ToggleGroup.Root>
+			</div>
+			<div class="mt-4 text-xs text-muted-foreground">
+				<p>
+					Click a staple to fill its empty bases with {strandCtx.sequenceContext.base}. <br />
+					Assigned bases are kept; the complementary strand will be updated. The scaffold is never written.
+				</p>
+			</div>
+			<div class="mt-4 flex flex-col gap-1 border-t border-border pt-3">
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={baseFillNtCount === 0}
+					onclick={fillEmptyWithBase}
+					{@attach help({
+						title: 'Fill empty staple nucleotides with one base',
+						text: 'Give every empty (N) staple nucleotide the chosen base, in the selected strands or, with nothing selected, the whole design: for poly-T overhangs, spacers and the like. The scaffold is never written. Assigned bases are never changed; a base opposite an existing sequence takes its complement instead, and an empty opposite staple takes the complement of the chosen base.',
+					})}
+				>
+					{#if baseFillNtCount === 0}
+						No empty staple nucleotides
+					{:else}
+						Fill {baseFillNtCount.toLocaleString()} empty staple nt in {emptyFillScope ===
+						'selected'
+							? 'selection'
+							: 'design'}
+					{/if}
+				</Button>
+			</div>
+		{:else}
+			<div class="flex w-full max-w-sm flex-col gap-1.5">
+				<Label for="custom-sequence" class="text-xs">Custom Sequence</Label>
+				<Textarea
+					class="max-h-60 overflow-y-auto text-xs!"
+					placeholder="Enter your custom sequence here"
+					bind:value={() => customSequence, (v) => setCustomSequence(v)}
+				/>
+			</div>
+			<div class="mt-4 text-xs text-muted-foreground">
+				<p>
+					Click to fill. <br />
+					The complementary strand will be updated
+				</p>
+			</div>
+		{/if}
 	{:else if selectedSeqType === 'remove'}
 		<p class="text-xs text-muted-foreground">Click oligos to clear their sequences.</p>
 		<div class="mt-4 flex flex-row justify-end">
@@ -321,6 +454,33 @@
 		</div>
 	{/if}
 </div>
+{#if ctx.activeRecentFill}
+	{@const fill = ctx.activeRecentFill}
+	<div class="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+		<span>
+			<span class="mr-1 inline-block size-2.5 rounded-sm bg-amber-400/60 align-middle"></span>
+			Filled {fill.filled.toLocaleString()} nt{fill.copied > 0
+				? `, ${fill.copied.toLocaleString()} from the opposite strand`
+				: ''}
+			{#if fill.conflicts > 0}
+				<span
+					class="block text-amber-600"
+					title="Their pairing partners (here or at a linked copy) already carry bases that disagree."
+				>
+					{fill.conflicts.toLocaleString()} left empty: conflicting partners
+				</span>
+			{/if}
+		</span>
+		<button
+			type="button"
+			class="rounded p-0.5 hover:bg-muted"
+			aria-label="Clear fill highlight"
+			onclick={() => (strandCtx.recentFill = null)}
+		>
+			<X size={12} />
+		</button>
+	</div>
+{/if}
 {#if ctx.strandViewContext.sequenceContext.fillResults.length > 0}
 	<div class="mt-4 border-t border-border">
 		{#each ctx.strandViewContext.sequenceContext.fillResults as result, index (index)}

@@ -77,6 +77,19 @@ User-facing toggles still cover:
 - crossovers
 - segments
 
+The default toggles leave `SCAF` off (`StrandViewContext.selectionToggles`): the scaffold runs
+through every helix of an origami and is the easiest strand to mis-click. Saved editor contexts
+restore their own toggles, so this only changes new contexts. The same toggles gate 3D picking,
+Delete / Duplicate (`strandActions.ts`) and the Sequence panel's fill-empty targets.
+
+Strand hits carry a `SCAF` / `STAP` category (from `oligo.isScaffold`; crossovers
+take the 3' side's oligo). `filterHitsByUserFilter` requires **both** the kind
+toggle and the category toggle for those hits; non-strand hits pass on either.
+Handlers that expand beyond the hit oligo (same-color / same-length /
+same-modification, crossover partner ends, marquee) run the final end list
+through `filterEndsByStrandType`, so the SCAF/STAP toggles hold for click and
+marquee alike.
+
 ---
 
 ## 3. Hit Priority In Select Mode
@@ -130,6 +143,9 @@ stack.
 3. pointer-up queries hits inside the rect
 4. end hits are expanded through `fromHitsCandsToSelectedEnds(...)`
 
+A box can start on any empty canvas and is committed wherever it is released, even outside
+the canvas (see `docs/editor-strand-viewer.md`); a real `cancel` hides the marquee unchanged.
+
 That expansion still honors the active selection filter, so marquee selection
 can mean:
 
@@ -139,6 +155,23 @@ can mean:
 - crossover-connected ends
 
 depending on the enabled toggles.
+
+### Selection summary
+
+`summarizeEndSelection(ends)` in `selectionSummary.ts` reads an end selection
+as whole oligos, segments, crossovers and loose ends, for the Select tool
+panel's count and detail. Its rules match the ones `removeSelection` and
+`SelectionOverlay` already use, so the count names what Delete would remove
+and what the highlight draws:
+
+- an oligo with every end selected is one whole oligo (its parts aren't
+  counted again)
+- otherwise a segment with both ends selected, and a connection with both ends
+  selected (oriented 3' -> 5')
+- remaining ends count on their own
+
+It is pure and recomputed from the `SvelteSet` in a `$derived`; it never
+mutates the selection.
 
 ---
 
@@ -160,6 +193,10 @@ Key rules in the current implementation:
 
 That all-or-nothing-delta rule preserves the relative shape of the selected
 routing fragment during drag.
+
+On a linked (read-only) Part, `SelectTool` never calls this handler
+(`canEditActivePart` is false), so clicks and marquee still select but nothing
+drags; see `docs/linked-parts.md`.
 
 Commit path:
 
@@ -186,9 +223,14 @@ select mode.
 
 `onVhTag.ts`
 
-- drag reorders a VH inside its region-local row order
+- drag reorders a VH inside its region-local row order (not on a linked,
+  read-only Part: the handler returns after selecting)
 - preview is shown with `VhDragPreview`
 - commit calls `reorderVirtualHelixCmd(...)`
+- on a freeform VH (has `localFrame`), pointer-down also selects it in
+  `selectedFreeformVhIndices` (Shift/Cmd/Ctrl toggles), so the Select panel's
+  roll/position fields work without the freeform plane view; `VhTag.svelte`
+  rings selected freeform tags
 
 ### Cross-section cursor
 
@@ -208,6 +250,15 @@ selection.
 
 ---
 
+### Clicks from the 3D view
+
+In Select mode, a click in the 3D line view writes the same `selected` set
+through the same filter and priority (crossover, oligo, segment; no ends). Oligo picks use
+`expandOligoEnds`, shared with `onOligo`. Shift-drag in 3D draws a box that adds every touched
+item the same way (no depth test, like marquee here). See `docs/editor-3d-view.md` § Select in 3D.
+
+---
+
 ## 7. Visual Feedback
 
 The old many-component selection highlight path has been replaced by a batched
@@ -217,8 +268,10 @@ overlay.
 
 **File:** `src/lib/components/Editor/StrandView/temporalLayer/SelectionOverlay.svelte`
 
-This draws selected segments and selected crossovers in one custom `Konva.Shape`
-using canvas drawing commands.
+This draws selected segments, selected crossovers and selected free ends (the red
+terminus glyph) in one custom `Konva.Shape` using canvas drawing commands. The draw
+function is rebuilt when the selection size or `historyStack.revision` changes, and
+reads the ends at draw time.
 
 ### `TemporalParts`
 
@@ -228,8 +281,9 @@ Still used for transient, low-count overlays such as:
 - `Marquee`
 - other temporary previews
 
-Free selected ends may still render separate end boxes, but the expensive
-"selection equals many mounted route components" path is gone.
+Selected free ends are drawn by `SelectionOverlay`, not as mounted end boxes:
+every staple has two, so select-all would mount thousands. The "selection equals
+many mounted route components" path is gone.
 
 ---
 
@@ -280,4 +334,5 @@ Selections are therefore treated as editor UI state, not durable model state.
 - **Constrained ends move with the batch, but only to valid crossover sites.** `canBatchMoveByDelta` rejects a delta that would land a constrained end on a non-site or break its partner; the whole move is all-or-nothing per delta, which preserves the relative shape of the routing fragment. Don't special-case constrained ends out of the move path.
 - **Don't drive selection state from inside a render.** Mutate `EndSelection` only from tool handlers (`down`/`move`/`up`). Reading inside derived expressions is fine.
 - **Don't share selection between viewers.** Strand-view, lattice plane, and freeform plane each own their own selection store; cross-pollinating breaks lifecycle assumptions.
+- **Keep the summary rules in step with Delete.** If `removeSelection`'s whole-oligo / segment / crossover classification changes, change `summarizeEndSelection` with it, or the panel's count stops describing what Delete removes.
 - **Selections aren't part of the document.** Don't serialize them to IndexedDB or GitHub. They are UI state and must clear on undo/redo (already handled by the `HistoryStack` mutation callback).

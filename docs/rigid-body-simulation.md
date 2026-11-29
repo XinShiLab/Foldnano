@@ -120,6 +120,16 @@ The solver returns a transform per block:
 }
 ```
 
+Before a result is returned (progress snapshots included), the whole layout is
+fitted back onto the design pose: a least-squares rigid fit (Horn's quaternion
+method, `bestFitRigid` from `oxdnaReplay/framePose.ts`) over points sampled every
+8 bp along every block's helices, applied to all block transforms alike. The
+solver only fixes where blocks sit relative to each other; without the fit the
+run drifts and spins freely and the result lands at an arbitrary orientation.
+The fit leaves crossover stress, overlap and diagnostics unchanged (they are
+invariant under a common rigid motion). Working bodies stay unaligned; only the
+output is fitted.
+
 The renderer applies this transform as:
 
 ```ts
@@ -141,6 +151,12 @@ thread converts block transforms into segment overrides and rebuilds the 3D
 scene from those transient overrides. This gives a live folding preview while
 the simulation runs. The toolbar button changes from "Relax" to "Stop"; stop
 requests worker cancellation and leaves partial results transient.
+
+`RbsSimulation.cancel()` abandons a run instead: the 3D view calls it when the
+results no longer apply (another Part, or the user cleared them). It replaces the
+worker, so a progress or done message already on its way is dropped (handlers
+ignore messages from a worker that isn't current), and a local run stops at its
+next chunk without reporting (a run generation).
 
 If worker creation or messaging fails, `View3D.svelte` falls back to local
 chunked simulation. There is also a 1500 ms watchdog timer: if the worker is
@@ -168,6 +184,11 @@ The 3D toolbar exposes the user-facing controls:
 The relaxed layout toggle switches between lattice geometry and the latest
 transient RBS overrides. Clear removes the transient overrides. Results are not
 persisted to the model or to `.fn.json`.
+
+In a design with several Parts each Part keeps its own result while another is
+active (`PartRelaxation`; `keptRelaxedPoses` and `relaxedPartPoses` in
+`view3dSimulationState.ts` decide which results draw and export). The solver
+still sees one Part at a time. See `docs/editor-3d-view.md` § Assembly.
 
 ### Crossover Stress
 
@@ -279,6 +300,7 @@ The RBS tests cover:
 - Off-center spring attachments produce rotation.
 - Overlapping block capsules are separated.
 - Repeated runs are deterministic.
+- The relaxed layout is fitted onto the design pose (no residual spin or drift).
 - Insert/skip physical-coordinate helpers emit the correct rendered/exported
   nucleotide counts and endpoint indices.
 - oxDNA export emits inserted nts, omits skipped nts, preserves topology
@@ -359,6 +381,8 @@ Worker messages (`View3D/rbs/rbsWorker.ts`):
 - **Don't persist `BlockTransformOverride`.** It is render-time only. Saving it into the model would invalidate any future topology change.
 - **Don't run the solver on the main thread by default.** `View3D` first tries the worker; main-thread chunked simulation is a fallback after a 1500 ms watchdog.
 - **Don't bypass `buildBlocksAndConstraints`.** The block partition (union-find over complementary VH spans + constrained crossovers) is what makes the solver tractable; ad-hoc block construction will tear at crossovers.
+- **Don't drop the design-pose fit from `buildSolverResult`.** Without it each run (and each progress frame) lands at an arbitrary orientation. If the sampling changes, keep it uniform along the helices: the fit of a folded shape onto a flat lattice is sensitive to weighting.
 - **Don't treat `getStressMap()` as an absolute force value.** It is a relative residual map for visualization, not a physical Newton.
 - **Don't keep stale `simOverrides` after a topology edit.** The 3D effect already invalidates via `isSimStale`; preserve that flag when adding new triggers.
+- **Don't stamp results with the live Part.** `RbsSimulation` takes `solverInputSignature` of the input it builds when a run starts and hands that to `onResults`; signing at delivery would make a result computed before an edit look fresh. Don't hand-pick design fields for freshness either: compare solver inputs (`computeSimulationFreshnessSignature`), so anything new the solver reads is covered (see `docs/editor-3d-view.md` § `isSimStale`).
 - **Don't run RBS over a part with cross-region oligos and expect identical relaxation.** The block builder operates per-part; cross-region behavior follows the active region's geometry.

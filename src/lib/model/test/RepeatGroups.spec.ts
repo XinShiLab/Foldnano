@@ -13,7 +13,9 @@ import {
 	breakOligoCmd,
 	fillSequenceToOligoCmd,
 	moveOligoEndCmd,
+	paintOligoCmd,
 	removeOligoCmd,
+	renameOligoCmd,
 } from '$lib/commands/strands';
 import {
 	addRepeatInstanceCmd,
@@ -207,6 +209,25 @@ describe('repeat groups: mirror oligos', () => {
 		for (const mirror of mirrorsOf(part())) expect(onlySegment(mirror).slotSeq(26)).toBe('');
 	});
 
+	it('edits one strand of a duplex original with a skip', () => {
+		const { history, part, vh } = setup();
+		const top = part().createOligo(vh, 0, 9);
+		const bottom = part().createOligo(vh, 9, 0);
+		createRepeatGroupCmd({ part: part(), oligos: [top, bottom], bpOffset: 21 }, history);
+		addSkipOrInsertionCmd({ segment: onlySegment(top), atIndex: 5, count: -1 }, history);
+		const mirrorOfBottom = mirrorsOf(part()).find((m) => m.mirrorOf?.sourceOligoId === bottom.id)!;
+
+		// Only top's copy is rebuilt; bottom's kept copy already holds the paired skip.
+		paintOligoCmd({ oligo: top, color: '#123456' }, history);
+		moveOligoEndCmd({ part: part(), end: onlySegment(top).threePrime, toIdx: 10 }, history);
+
+		const mirrorOfTop = mirrorsOf(part()).find((m) => m.mirrorOf?.sourceOligoId === top.id)!;
+		expect(mirrorOfTop.color).toBe('#123456');
+		expect(range(mirrorOfTop)).toEqual([21, 31]);
+		expect(mirrorsOf(part())).toContain(mirrorOfBottom);
+		for (const mirror of mirrorsOf(part())) expect(onlySegment(mirror).slotSeq(26)).toBe('');
+	});
+
 	it('removes the mirrors of a deleted original', () => {
 		const { history, part, vh } = setup();
 		const a = part().createOligo(vh, 0, 5);
@@ -216,6 +237,30 @@ describe('repeat groups: mirror oligos', () => {
 		removeOligoCmd({ part: part(), oligo: a }, history);
 
 		expect(mirrorsOf(part()).map((m) => m.mirrorOf?.sourceOligoId)).toEqual([b.id]);
+	});
+
+	it('copies a renamed original onto its mirrors (names are not unique), in one undo step', () => {
+		const { history, part, vh } = setup();
+		const src = part().createOligo(vh, 0, 9);
+		createRepeatGroupCmd({ part: part(), oligos: [src], bpOffset: 21 }, history);
+
+		renameOligoCmd({ oligo: src, name: '  edge-1 ' }, history);
+
+		expect(part().getOligoById(src.id)?.name).toBe('edge-1');
+		expect(mirrorsOf(part()).map((m) => m.name)).toEqual(['edge-1']);
+		history.undoOnce();
+		expect(part().getOligoById(src.id)?.name).toBe('');
+		expect(mirrorsOf(part()).map((m) => m.name)).toEqual(['']);
+	});
+
+	it('rejects renaming a mirror directly', () => {
+		const { history, part, vh } = setup();
+		const src = part().createOligo(vh, 0, 9);
+		createRepeatGroupCmd({ part: part(), oligos: [src], bpOffset: 21 }, history);
+		const [mirror] = mirrorsOf(part());
+
+		expect(() => renameOligoCmd({ oligo: mirror, name: 'x' }, history)).toThrow();
+		expect(mirrorsOf(part())[0].name).toBe('');
 	});
 
 	it('adds and removes instances, detaches, and deletes groups', () => {
@@ -351,5 +396,59 @@ describe('repeat groups: mirror oligos', () => {
 				Array.from({ length: 10 }, (_, i) => i)
 			);
 		});
+	});
+});
+
+describe('repeat groups in a design with several Parts', () => {
+	/** `setup()` plus a second, plain Part with one oligo, after the repeat Part. */
+	function twoParts() {
+		const base = setup();
+		const src = base.part().createOligo(base.vh, 0, 9);
+		createRepeatGroupCmd({ part: base.part(), oligos: [src], bpOffset: 21 }, base.history);
+		const plain = base.doc.addNewPart('FREEFORM');
+		const plainRegion = plain.getDefaultRegion() as FreeformRegion;
+		const plainVh = plainRegion.addVhAt(plain, [0, 0, 0], [0, 0, 1]);
+		const other = plain.createOligo(plainVh, 0, 9);
+		return { ...base, src, plain, other };
+	}
+
+	it('records an edit on a Part without groups as patches, and keeps the repeat Part object', () => {
+		const { doc, history, part, plain, other } = twoParts();
+		const repeatPart = part();
+		renameOligoCmd({ oligo: other, name: 'renamed' }, history);
+		const kinds = history.lastUndoEntry!.redo.map((c) => c.kind);
+		expect(kinds).not.toContain('documentSnapshot');
+		expect(kinds).not.toContain('partSnapshot');
+
+		history.undoOnce();
+		expect(doc.parts[1].getOligoById(other.id)!.name).not.toBe('renamed');
+		expect(doc.parts[0]).toBe(repeatPart);
+		expect(doc.parts[1]).toBe(plain);
+	});
+
+	it('records a mirror rebuild as a snapshot of that Part only', () => {
+		const { doc, history, part, plain, src } = twoParts();
+		moveOligoEndCmd({ part: part(), end: onlySegment(src).threePrime, toIdx: 6 }, history);
+		const redo = history.lastUndoEntry!.redo;
+		expect(redo.map((c) => c.kind)).toEqual(['partSnapshot']);
+		expect(range(mirrorsOf(part())[0])).toEqual([21, 27]);
+
+		history.undoOnce();
+		expect(range(mirrorsOf(part())[0])).toEqual([21, 30]);
+		expect(doc.parts[1]).toBe(plain);
+		history.redoOnce();
+		expect(range(mirrorsOf(part())[0])).toEqual([21, 27]);
+		expect(doc.parts[1]).toBe(plain);
+	});
+
+	it('keeps a rejected mirror edit from changing either Part', () => {
+		const { doc, history, part, plain } = twoParts();
+		const before = JSON.stringify(doc.snapshot());
+		const mirror = mirrorsOf(part())[0];
+		expect(() =>
+			moveOligoEndCmd({ part: part(), end: onlySegment(mirror).threePrime, toIdx: 32 }, history)
+		).toThrow(/Mirror oligos can't be edited/);
+		expect(JSON.stringify(doc.snapshot())).toBe(before);
+		expect(doc.parts[1]).toBe(plain);
 	});
 });

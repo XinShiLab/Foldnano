@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-example_all_ops.py — exercises every foldnano_mini op kind exactly once.
+example_all_ops.py — exercises every foldnano.edit op kind at least once.
 
 Run from src/lib/plugin/python/:
     python example_all_ops.py
     # or: uv run python example_all_ops.py
 
-All 24 op kinds are demonstrated in logical order. Each section prints its
+Every op kind (KNOWN_OPS) is demonstrated in logical order. Each section prints its
 op name, performs the mutation, asserts the offline-mirror reflects the
 change, and prints the result.
 
@@ -19,12 +19,13 @@ import json
 import pathlib
 import sys
 
-# Make foldnano_mini importable from the plugin directory.
+# Make foldnano.edit importable from the plugin directory.
 _PLUGIN_DIR = pathlib.Path(__file__).resolve().parent
 if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
-from foldnano_mini import FreeformRegion, LatticedRegion, load_part  # noqa: E402
+from foldnano import ReferenceGeometry, ReferenceMesh  # noqa: E402
+from foldnano.edit import FreeformRegion, InvalidOperationError, LatticedRegion, load_part  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Fixture — same JSON as tests/fixtures/multi_region_part.foldnano.json
@@ -300,15 +301,16 @@ ok("is_scaffold", oligo_honey.is_scaffold)
 # ───────────────────────────────────────────────────────────────────────────
 
 sep("Op 4 — set_segment_modification  (5' end)")
-seg_a0 = oligo_honey.segments[0]  # seg-A0: vh=0, five=0, three=20
-seg_a0.five_modification = "/5BioTEG/"
+# Modifications live on free ends, so set them through the oligo's 5'/3' ends.
+seg_a0 = oligo_honey.segments[0]  # seg-A0: vh=0, five=0, three=20 (3' crosses to seg-A1)
+oligo_honey.five_modification = "/5BioTEG/"
 assert seg_a0.five_modification == "/5BioTEG/"
-ok("5' modification", seg_a0.five_modification)
+ok("5' modification", oligo_honey.five_modification)
 
 sep("Op 5 — set_segment_modification  (3' end)  [same op kind, 2nd call]")
-seg_a0.three_modification = "/3Cy3/"
-assert seg_a0.three_modification == "/3Cy3/"
-ok("3' modification", seg_a0.three_modification)
+oligo_honey.three_modification = "/3Cy3/"  # lands on seg-A1's free 3' end
+assert oligo_honey.three_modification == "/3Cy3/"
+ok("3' modification", oligo_honey.three_modification)
 
 # ───────────────────────────────────────────────────────────────────────────
 # GROUP 3 — Slot-level annotations
@@ -319,9 +321,22 @@ seg_a0.slot_at(5).seq = "T"
 assert seg_a0.slot_at(5).seq == "T"
 ok("slot[5] seq", seg_a0.slot_at(5).seq)
 
+sep("Op 6b — set_segment_sequence / set_oligo_sequence")
+# Whole-strand writes, 5'→3'; the opposite strand is never filled.
+seg_a0.fill_sequence("A" * seg_a0.nucleotide_count)
+assert seg_a0.sequence == "A" * seg_a0.nucleotide_count
+ok("segment sequence", seg_a0.sequence)
+oligo_a = seg_a0.oligo
+oligo_a.fill_sequence(("ACGT" * oligo_a.nucleotide_count)[: oligo_a.nucleotide_count])
+ok("oligo sequence", oligo_a.sequence)
+
 sep("Op 7 — set_slot_skip")
+# A skip or insertion needs the complementary strand (both strands' slots change).
+seg_comp = part.create_segment(vh=0, five_index=20, three_index=0, color="#888888")
+assert seg_a0.slot_at(10).can_set_skip()
 seg_a0.slot_at(10).set_skip(True)
 assert seg_a0.slot_at(10).skip is True
+assert seg_comp.slot_at(10).skip is True
 ok("slot[10] skip", seg_a0.slot_at(10).skip)
 
 sep("Op 8 — set_slot_insertion")
@@ -329,18 +344,14 @@ seg_a0.slot_at(15).set_insertion("GCGC")
 assert seg_a0.slot_at(15).seq == "GCGC"
 ok("slot[15] insertion", seg_a0.slot_at(15).seq)
 
+sep("Op 8b — add_skip_or_insertion  (the editor's insert tool, both strands)")
+part.add_insert_at(0, 12, count=2)
+assert len(seg_a0.slot_at(12).seq) == 3 and len(seg_comp.slot_at(12).seq) == 3
+ok("slot[12] insert x2 on both strands", seg_a0.slot_at(12).seq)
+
 # ───────────────────────────────────────────────────────────────────────────
 # GROUP 4 — VH and region sizing
 # ───────────────────────────────────────────────────────────────────────────
-
-sep("Op 9 — set_vh_length")
-# Extend vh-id-2 (SQUARE, currently 64 bp) to 96 bp directly.
-vh_square = part.get_vh(2)
-assert vh_square is not None
-assert vh_square.length == 64
-vh_square.length = 96
-assert vh_square.length == 96
-ok("vh[2] length (64 → 96)", vh_square.length)
 
 sep("Op 10 — set_region_max_base  (via increase_length_by)")
 # Extend all VHs in the HONEYCOMB region by one step (21 bp: 42 → 63).
@@ -369,8 +380,9 @@ ok("seg_new1 five_index", seg_new1.five_index)
 ok("seg_new1 three_index", seg_new1.three_index)
 ok("seg_new1 length", seg_new1.length)
 
-# Draw a second segment [51..63] to connect to.
-seg_new2 = part.create_segment(vh=2, five_index=51, three_index=63, color="#884400")
+# Draw a second segment [53..63] to connect to. The gap keeps the connection a
+# crossover: adjacent ends (50 → 51) would merge into one segment instead.
+seg_new2 = part.create_segment(vh=2, five_index=53, three_index=63, color="#884400")
 
 sep("Op 12 — connect")
 n_oligos_before = len(part.oligos)
@@ -441,7 +453,6 @@ n_vhs = len(part.virtual_helices)
 new_free_vh = region_free.add_vh_at(
     origin=(10.0, 0.0, 0.0),
     direction=(0.0, 0.0, 1.0),
-    length=42,
 )
 assert new_free_vh.is_freeform is True
 assert new_free_vh.region_id == "region-free"
@@ -532,6 +543,13 @@ ok("extra_region max_base", extra_region.max_base)
 ok("extra_region id (py- prefix)", extra_region.id.startswith("py-region-"))
 ok("total regions now", len(part.regions))
 
+sep("Op 23b — set_region_reference_geometry  (a triangle on a new WIREFRAME region)")
+wire_region = part.add_region("WIREFRAME", "wire", max_base=42)
+triangle = ReferenceMesh([(0, 0, 0), (10, 0, 0), (5, 8, 0)], [(0, 1, 2)])
+wire_region.set_reference_geometry(ReferenceGeometry(mesh=triangle))
+assert wire_region.reference_geometry.mesh == triangle
+ok("wire_region vertices", len(wire_region.reference_geometry.mesh.vertices))
+
 sep("Op 23 — split_region  (split HONEYCOMB region after vh-id-1)")
 # HONEYCOMB vhOrder after reorder: ["vh-id-1", new_lattice_vh.id, "vh-id-0"]
 # Split after vh-id-1 → top keeps ["vh-id-1"], bottom gets [new_lattice_vh.id, "vh-id-0"].
@@ -581,6 +599,57 @@ ok("VH count after remove", len(part.virtual_helices))
 ok("new_free_vh gone from region-free", new_free_vh_id not in part.get_region("region-free").vh_order)
 
 # ───────────────────────────────────────────────────────────────────────────
+# GROUP 12 — Repeat groups (linked mirror copies)
+# ───────────────────────────────────────────────────────────────────────────
+
+sep("Op 27 — create_repeat_group  (a short strand copied one step along its VH)")
+square = part.get_region("region-square")
+lo, hi = next(
+    r
+    for vh in square.virtual_helices
+    for r in vh.strand_sets[0].free_ranges()
+    if r[1] - r[0] >= 5
+)
+square_vh = next(vh for vh in square.virtual_helices if (lo, hi) in vh.strand_sets[0].free_ranges())
+unit = part.create_oligo([(square_vh, lo, lo + 5)], color="#336699", name="unit")
+offset = next(
+    k * square.step for k in range(1, 6) if part.can_create_repeat_group([unit], k * square.step)
+)
+group = part.create_repeat_group([unit], offset)
+[mirror] = group.mirrors
+assert mirror.is_mirror and mirror.mirror_of.source == unit
+ok("mirror built at", [(s.vh_index, s.five_index, s.three_index) for s in mirror.segments])
+try:
+    mirror.color = "#ff0000"
+    raise AssertionError("a mirror must be read-only")
+except InvalidOperationError as exc:
+    ok("mirror write refused", str(exc).split(" (")[0])
+unit.color = "#663399"
+ok("edit on the original reaches its mirror", mirror.color)
+
+sep("Op 28 — add_repeat_instance  (a second copy)")
+second = group.add_instance(next(
+    k * square.step for k in range(2, 8) if k * square.step != offset and group.can_add_instance(k * square.step)
+))
+ok("instances", [i.bp_offset for i in group.instances])
+
+sep("Op 29 — remove_repeat_instance")
+group.remove_instance(second)
+ok("instances", [i.bp_offset for i in group.instances])
+
+sep("Op 30 — detach_repeat_group  (mirrors become ordinary oligos)")
+group.detach()
+freed = part.get_oligo(mirror.id)
+assert not freed.is_mirror and part.repeat_groups == []
+ok("detached copy is editable", type(freed).__name__)
+
+sep("Op 31 — delete_repeat_group  (mirrors removed, originals kept)")
+group = part.create_repeat_group([unit], -offset if part.can_create_repeat_group([unit], -offset) else 2 * offset)
+group.delete()
+assert part.repeat_groups == [] and not any(o.is_mirror for o in part.oligos)
+ok("groups left", len(part.repeat_groups))
+
+# ───────────────────────────────────────────────────────────────────────────
 # Final summary
 # ───────────────────────────────────────────────────────────────────────────
 
@@ -591,19 +660,19 @@ print(f"  VHs      : {[vh.index for vh in part.virtual_helices]}")
 print(f"  Oligos   : {[o.id for o in part.oligos]}")
 print(f"  Planes   : {[p.id for p in part.planes]}")
 
-sep("Mutation log — all 24 op kinds covered")
+sep("Mutation log — every op kind covered")
 log = part.mutation_log
 op_kinds = [op["op"] for op in log]
 print(f"  Total ops logged : {len(log)}")
 for i, kind in enumerate(op_kinds, 1):
     print(f"  {i:2d}. {kind}")
 
-# Verify all 24 op kinds appear at least once.
-from foldnano_mini.mutations import KNOWN_OPS
+# Verify every op kind appears at least once.
+from foldnano.edit.mutations import KNOWN_OPS
 
 missing = KNOWN_OPS - set(op_kinds)
 assert not missing, f"MISSING ops: {missing}"
-ok("All 24 op kinds present in log", True)
+ok(f"All {len(KNOWN_OPS)} op kinds present in log", True)
 
 sep("Self-consistency check — replay log into fresh mirror")
 replayed = part.replay_log_into_fresh_mirror(PART_JSON, log)

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Circle, Line, type KonvaMouseEvent } from 'svelte-konva';
+	import { Circle, Line, type KonvaPointerEvent } from 'svelte-konva';
 	// import { getBpCoordsByRowAndBpIdx, dimensions } from '../utils';
 	import { bulgePoint, getAttachmentPoints } from './utils';
 	import { getDimensionContext } from '../drawingContext';
@@ -25,6 +25,7 @@
 		isSelected = false,
 	}: Props = $props();
 	const d = getDimensionContext();
+	const HOVER_STROKE_WIDTH = 8;
 
 	const { sideLength, strokeWidth: defaultStrokeWidth } = d.dimensions;
 	const { getBpCoordsByRowAndBpIdx } = d;
@@ -50,7 +51,7 @@
 	const [bpx, bpy] = $derived(bulgePoint(x1, y1, x2, y2, direction(start, end)));
 
 	let isHovered = $state();
-	const onmouseoverLine = (_e: KonvaMouseEvent) => {
+	const onPointerOverLine = (_e: KonvaPointerEvent) => {
 		isHovered = true;
 		// if (!isConstrained) {
 		//   const container = _e.target.getStage()?.container();
@@ -60,7 +61,7 @@
 		//   }
 		// }
 	};
-	const onmouseleaveLine = (_e: KonvaMouseEvent) => {
+	const onPointerLeaveLine = (_e: KonvaPointerEvent) => {
 		isHovered = false;
 		// const container = _e.target.getStage()?.container();
 		// if (container) {
@@ -78,20 +79,25 @@
 	lineCap="round"
 	lineJoin="round"
 	tension={0.4}
+	hitStrokeWidth={HOVER_STROKE_WIDTH}
+	onpointerover={onPointerOverLine}
+	onpointerleave={onPointerLeaveLine}
 />
 
-<Line
-	{id}
-	points={[x1, y1, bpx, bpy, x2, y2]}
-	stroke={isHovered ? strokeColor : 'transparent'}
-	strokeWidth={8}
-	opacity={0.2}
-	lineCap="round"
-	lineJoin="round"
-	tension={0.4}
-	onmouseover={onmouseoverLine}
-	onmouseleave={onmouseleaveLine}
-/>
+<!-- The wide pick area is the line's own hit stroke; the halo exists only while hovered,
+     instead of a second, transparent line stroked for every crossover on every redraw. -->
+{#if isHovered}
+	<Line
+		points={[x1, y1, bpx, bpy, x2, y2]}
+		stroke={strokeColor}
+		strokeWidth={HOVER_STROKE_WIDTH}
+		opacity={0.2}
+		lineCap="round"
+		lineJoin="round"
+		tension={0.4}
+		listening={false}
+	/>
+{/if}
 {#if isConstrained}
 	<Circle
 		x={bpx}

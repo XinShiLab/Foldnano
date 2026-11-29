@@ -1,21 +1,24 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import * as Tabs from '$lib/components/ui/tabs/index.js';
-	import { APP_COMMIT, APP_VERSION } from '$lib/appInfo';
+	import { APP_COMMIT, displayVersion } from '$lib/appInfo';
+	import { guideHref } from '$lib/components/help/help';
 	import { PYODIDE_PYTHON_VERSION, PYODIDE_VERSION } from '$lib/plugin/worker/pyodideConfig';
+	import { CITATION_URL, REGISTER_LAB_URL, REPO_URL } from '$lib/support/support';
 	import {
 		RECENT_WINDOW_MONTHS,
 		publishedWhatsNew,
 		splitByRecency,
+		unreadEntryCount,
 		type WhatsNewEntry,
 	} from '$lib/whats-new/entries';
 
 	let { open = $bindable() }: { open: boolean } = $props();
 
-	type AboutTab = 'whats-new' | 'author' | 'license';
-	const REPO_URL = 'https://github.com/XinShiLab/foldnano';
+	type AboutTab = 'whats-new' | 'support' | 'author' | 'license';
 
 	let activeTab = $state<AboutTab>('whats-new');
 
@@ -26,6 +29,9 @@
 	});
 
 	const entries = publishedWhatsNew();
+	// Fixed for this page load: opening the dialog marks entries seen, but they stay highlighted
+	// until the next load so the user can still see what was new.
+	const unread = new Set(entries.slice(0, unreadEntryCount(page.data.whatsNewSeen ?? null)));
 	const latestDate = entries[0]?.date;
 	const { recent, earlier } = splitByRecency(entries);
 	const recentByMonth = groupByMonth(recent);
@@ -50,11 +56,27 @@
 			<h4 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
 				{group.month}
 			</h4>
-			<ul class="space-y-2 text-muted-foreground">
+			<ul class="space-y-2">
 				{#each group.entries as entry (entry.date + entry.area + entry.text)}
-					<li>
+					<li class={unread.has(entry) ? 'text-foreground' : 'text-muted-foreground'}>
+						{#if unread.has(entry)}
+							<span
+								class="mr-1.5 inline-block size-1.5 rounded-full bg-sky-400 align-middle"
+								aria-hidden="true"
+							></span><span class="sr-only">New: </span>
+						{/if}
 						<span class="font-medium text-foreground">{entry.area}:</span>
 						{entry.text}
+						{#if entry.link}
+							<!-- eslint-disable svelte/no-navigation-without-resolve -- guideHref() uses resolve() -->
+							<a
+								href={guideHref(entry.link)}
+								target="_blank"
+								rel="noopener"
+								class="text-primary underline-offset-2 hover:underline">Learn more →</a
+							>
+							<!-- eslint-enable svelte/no-navigation-without-resolve -->
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -68,7 +90,7 @@
 			<div class="flex flex-wrap items-baseline gap-x-2">
 				<Dialog.Title class="text-xl font-bold">Foldnano</Dialog.Title>
 				<span class="text-xs font-medium text-muted-foreground" title="Build commit">
-					v{APP_VERSION} · {APP_COMMIT}
+					v{displayVersion()} · {APP_COMMIT}
 				</span>
 				<span
 					class="text-xs text-muted-foreground"
@@ -83,6 +105,7 @@
 		<Tabs.Root bind:value={activeTab} class="flex min-h-0 flex-1 flex-col overflow-hidden">
 			<Tabs.List variant="line" class="w-full border-b border-border px-4">
 				<Tabs.Trigger value="whats-new" class="flex-1 text-xs">What's New</Tabs.Trigger>
+				<Tabs.Trigger value="support" class="flex-1 text-xs">Support</Tabs.Trigger>
 				<Tabs.Trigger value="author" class="flex-1 text-xs">Project</Tabs.Trigger>
 				<Tabs.Trigger value="license" class="flex-1 text-xs">License</Tabs.Trigger>
 			</Tabs.List>
@@ -111,7 +134,75 @@
 					</section>
 				</Tabs.Content>
 
+				<Tabs.Content value="support" class="mt-0 p-0">
+					<section class="space-y-4">
+						<div>
+							<h3 class="font-semibold">Support Foldnano</h3>
+							<p class="mt-1 text-muted-foreground">
+								Foldnano is free, open source and funded by research grants. Funders want to know
+								who uses it, so these small steps help keep it going. None of them is needed to use
+								the app.
+							</p>
+						</div>
+						<ul class="space-y-3">
+							<li class="flex items-start justify-between gap-4">
+								<div>
+									<p class="font-medium">Add your lab</p>
+									<p class="text-muted-foreground">
+										Tell us your institution and country or region. It takes two minutes and needs
+										no account. We list your institution publicly only if you agree.
+									</p>
+								</div>
+								<Button
+									size="sm"
+									class="shrink-0"
+									href={REGISTER_LAB_URL}
+									target="_blank"
+									rel="noopener">Add your lab</Button
+								>
+							</li>
+							<li class="flex items-start justify-between gap-4">
+								<div>
+									<p class="font-medium">Cite Foldnano</p>
+									<p class="text-muted-foreground">
+										If Foldnano helped with a paper, poster or thesis, please cite it.
+									</p>
+								</div>
+								<Button
+									size="sm"
+									variant="outline"
+									class="shrink-0"
+									href={CITATION_URL}
+									target="_blank"
+									rel="noopener">How to cite</Button
+								>
+							</li>
+							<li class="flex items-start justify-between gap-4">
+								<div>
+									<p class="font-medium">Star the repository</p>
+									<p class="text-muted-foreground">A GitHub star is a quick public vote.</p>
+								</div>
+								<Button
+									size="sm"
+									variant="outline"
+									class="shrink-0"
+									href={REPO_URL}
+									target="_blank"
+									rel="noopener">Star on GitHub</Button
+								>
+							</li>
+						</ul>
+						<p class="text-muted-foreground">
+							See which institutions use Foldnano on the
+							<a href={resolve('/support')} target="_blank" class="text-foreground underline"
+								>map of users</a
+							>.
+						</p>
+					</section>
+				</Tabs.Content>
+
 				<Tabs.Content value="author" class="mt-0 p-0">
+					<!-- eslint-disable svelte/no-navigation-without-resolve -- external GitHub links from $lib/support/support -->
 					<section class="space-y-2">
 						<h3 class="font-semibold">Project</h3>
 						<p>
@@ -128,17 +219,13 @@
 							<li>
 								<a href="{REPO_URL}/issues" target="_blank" class="underline">Report a bug</a>
 							</li>
-							<li>
-								<a href="{REPO_URL}/blob/main/CITATION.cff" target="_blank" class="underline"
-									>How to cite Foldnano</a
-								>
-							</li>
 						</ul>
 						<p class="text-muted-foreground">
 							Your designs stay in this browser unless you sync them to GitHub.
 							<a href={resolve('/privacy')} target="_blank" class="underline">Privacy details</a>
 						</p>
 					</section>
+					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				</Tabs.Content>
 
 				<Tabs.Content value="license" class="mt-0 p-0">
@@ -148,6 +235,10 @@
 							<p>
 								Foldnano is open-source software released under the MIT License. Copyright ©
 								2025–2026 Xin Shi and Foldnano contributors.
+							</p>
+							<p class="mt-1 text-muted-foreground">
+								The documentation (text and images) is licensed under CC BY 4.0; code samples in it
+								are MIT.
 							</p>
 						</section>
 

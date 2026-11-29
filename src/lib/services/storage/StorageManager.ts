@@ -7,6 +7,7 @@ import type {
 	StorageInfo,
 } from './types';
 import { reportError } from '$lib/errorReporting';
+import { announceDocSaved } from './docSavedChannel';
 
 /**
  * StorageManager - Facade for managing multiple storage providers
@@ -89,7 +90,10 @@ export class StorageManager {
 			return false;
 		}
 		try {
-			return await provider.saveDocument(docId, snapshot, options);
+			const saved = await provider.saveDocument(docId, snapshot, options);
+			// Tabs whose assemblies link this design compare their copies again (docs/linked-parts.md).
+			if (saved && this.primaryProvider !== 'memory') announceDocSaved(docId);
+			return saved;
 		} catch (e) {
 			reportError(e, 'storage:save', { notify: false });
 			return false;
@@ -110,6 +114,18 @@ export class StorageManager {
 		}
 	}
 
+	/** Moves a document to a new id in the primary provider; false when unsupported or refused. */
+	async rekeyDocument(oldId: string, newId: string): Promise<boolean> {
+		const provider = this.providers.get(this.primaryProvider);
+		if (!provider?.rekeyDocument) return false;
+		try {
+			return await provider.rekeyDocument(oldId, newId);
+		} catch (e) {
+			reportError(e, 'storage:rekey-document', { notify: false });
+			return false;
+		}
+	}
+
 	/**
 	 * Earlier generations of a document from the primary provider, newest first
 	 */
@@ -121,6 +137,18 @@ export class StorageManager {
 		} catch (e) {
 			reportError(e, 'storage:load-backups', { notify: false });
 			return [];
+		}
+	}
+
+	/** How many backups a document has, without loading their snapshots. */
+	async countLocalBackups(docId: string): Promise<number> {
+		const provider = this.providers.get(this.primaryProvider);
+		if (!provider?.countLocalBackups) return 0;
+		try {
+			return await provider.countLocalBackups(docId);
+		} catch (e) {
+			reportError(e, 'storage:count-backups', { notify: false });
+			return 0;
 		}
 	}
 

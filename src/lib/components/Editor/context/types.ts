@@ -1,5 +1,6 @@
 import type { EditorMode } from '../../../canvasEditor/core/modes';
 import type { ModificationDef } from '../../../model/modifications';
+import type { DnaBase, EmptyFillResult } from '../../../model/Part/fillEmptySequence';
 
 import type { SelectedEndBoxProps } from '../StrandView/temporalLayer/SelectedEndBox.svelte';
 import type { MoveEndBoxProps } from '../StrandView/temporalLayer/MoveEndBox.svelte';
@@ -29,12 +30,13 @@ export type CanHighlight =
 	| 'circular_strand'
 	// | 'free_end'
 	| 'modification_site'
-	| 'longer_than_90'
-	| 'shorter_than_15';
+	| 'longer_than'
+	| 'shorter_than'
+	| 'sticky_end_matches';
 
 export type CanWarn = 'mismatch';
 
-export type CanHide = 'crossovers' | 'connections' | 'sequence';
+export type CanHide = 'crossovers' | 'unconstrained_crossovers' | 'sequence';
 
 export type ColorContext = {
 	currentColor: string;
@@ -42,14 +44,22 @@ export type ColorContext = {
 };
 
 export type SequenceContext = {
-	mode: 'RANDOM' | 'SEQ' | 'REMOVE';
+	mode: 'RANDOM' | 'BASE' | 'SEQ' | 'REMOVE';
 	gcContent: number;
+	/** The one base `BASE` mode writes into empty staple nucleotides. */
+	base: DnaBase;
 	sequence: string;
 	fillType: 'WHOLE' | 'ONLY_EMPTY';
 	fillResults: {
 		leftover: string;
 		missing: number;
 	}[];
+};
+
+/** What the last Sequence-tool fill assigned, highlighted until the next edit or leaving Sequence mode. */
+export type RecentSequenceFill = EmptyFillResult & {
+	/** `historyStack.revision` right after the fill; any later edit, undo or redo hides it. */
+	revision: number;
 };
 
 export type ContextMenuItem = {

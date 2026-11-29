@@ -31,6 +31,10 @@ class FakeIndexedDbBackend implements IndexedDbPersistenceBackend {
 		return [];
 	}
 
+	async countLocalBackups(): Promise<number> {
+		return 0;
+	}
+
 	async getLastModified(docId: string): Promise<number | null> {
 		return this.metadata.get(docId)?.lastModified ?? null;
 	}
@@ -39,6 +43,10 @@ class FakeIndexedDbBackend implements IndexedDbPersistenceBackend {
 		this.documents.delete(docId);
 		this.contexts.delete(docId);
 		this.metadata.delete(docId);
+	}
+
+	async rekeyDocument(): Promise<boolean> {
+		return false;
 	}
 
 	async saveContext(docId: string, context: object): Promise<void> {
@@ -124,6 +132,13 @@ class FakeIndexedDbBackend implements IndexedDbPersistenceBackend {
 
 	async addErrorLog(record: ErrorLogRecord): Promise<void> {
 		this.errorLogs.set(record.id, record);
+	}
+
+	async bumpErrorLog(id: string, by: number, lastSeenAt: number): Promise<boolean> {
+		const record = this.errorLogs.get(id);
+		if (!record) return false;
+		this.errorLogs.set(id, { ...record, count: (record.count ?? 1) + by, lastSeenAt });
+		return true;
 	}
 
 	async getRecentErrorLogs(limit = 50): Promise<ErrorLogRecord[]> {

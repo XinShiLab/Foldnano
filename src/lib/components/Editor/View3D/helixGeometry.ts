@@ -20,9 +20,13 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { Part } from '$lib/model/Part';
-import type Oligo from '$lib/model/Oligo';
 import type OligoSegment from '$lib/model/Oligo/OligoSegment.svelte';
-import type { CanHighlight } from '$lib/components/Editor/context/types';
+import {
+	anyOligoHighlight,
+	isOligoHighlighted,
+	NO_OLIGO_HIGHLIGHT,
+	type OligoHighlight,
+} from '$lib/components/Editor/context/oligoHighlight';
 import type { BlockTransformOverride } from '$lib/model/rbs/rbsTypes';
 import {
 	BACKBONE_RISE_NM,
@@ -34,7 +38,6 @@ import {
 	getHelixXY,
 	getSegmentEndPhysicalIndex,
 	getSegmentPhysicalRange,
-	getVhXYMap,
 	backbonePoint as backbonePointGeom,
 	helixCenterPoint,
 	type VirtualHelixFrame,
@@ -47,6 +50,8 @@ import {
 } from '$lib/model/io/simulationNtModel';
 import { createWatercolorMaterial, softenColor } from './ntWatercolorMaterial';
 import { getModificationColor } from '$lib/model/modifications';
+import { LinePickIndexBuilder, type LinePickIndex } from './linePick';
+import { drawOncePerPixel, nextStencilRef } from './drawOncePerPixel';
 
 export {
 	BACKBONE_RISE_NM,
@@ -55,13 +60,12 @@ export {
 	getHelixXY,
 	getSegmentEndPhysicalIndex,
 	getSegmentPhysicalRange,
-	getVhXYMap,
 };
 
 // ── Physical constants (nm) ────────────────────────────────────────────────
 export const HELIX_VISUAL_RADIUS = 1.0; // ghost cylinder radius (nm)
-const LINE_WIDTH = 0.5; // world-unit line half-width → ~1 nm visible diameter
-const CROSSOVER_LINE_WIDTH = 0.2; // thinner: crossovers have no base-pair geometry
+export const LINE_WIDTH = 0.5; // world-unit line half-width → ~1 nm visible diameter
+export const CROSSOVER_LINE_WIDTH = 0.2; // thinner: crossovers have no base-pair geometry
 const DIMMED_FATLINE_OPACITY = 0.25;
 
 // ── NT model (watercolor) ───────────────────────────────────────────────────
@@ -236,33 +240,6 @@ function buildCylinderInstances(
 	return mesh;
 }
 
-// ── Twist helper ────────────────────────────────────────────────────────────
-
-export function backbonePointNm(
-	hx: number,
-	hy: number,
-	bpIdx: number,
-	strandIdx: number,
-	twistOffsetDeg: number,
-	twistPerBaseDeg: number
-): THREE.Vector3 {
-	// Convenience wrapper for callers that still use the flat (hx, hy) API.
-	// Constructs a synthetic +Z frame from the given origin.
-	const syntheticFrame: VirtualHelixFrame = {
-		origin: { x: hx, y: hy, z: 0 },
-		axis: { x: 0, y: 0, z: 1 },
-		radial0: { x: 1, y: 0, z: 0 },
-	};
-	const p = backbonePointGeom(
-		syntheticFrame,
-		bpIdx,
-		strandIdx as 0 | 1,
-		twistOffsetDeg,
-		twistPerBaseDeg
-	);
-	return new THREE.Vector3(p.x, p.y, p.z);
-}
-
 // ── Block transform helpers ─────────────────────────────────────────────────
 
 /**
@@ -341,13 +318,13 @@ function ntSequenceSignature(part: Part): number {
 function addNtModelGeometry(
 	group: THREE.Group,
 	part: Part,
-	highlightContext: Record<CanHighlight, boolean>,
+	highlight: OligoHighlight,
 	filterSegments: Set<OligoSegment> | null,
 	focusedSegments: Set<OligoSegment> | null,
 	segPositionOverrides?: Map<string, BlockTransformOverride>
 ): Map<string, THREE.Vector3> {
 	const endpointPositions = new Map<string, THREE.Vector3>();
-	const anyHighlightActive = Object.values(highlightContext).some(Boolean);
+	const anyHighlightActive = anyOligoHighlight(highlight.flags);
 	const anyFocusActive = (focusedSegments?.size ?? 0) > 0;
 	const segmentVisuals = new Map<
 		string,
@@ -355,7 +332,7 @@ function addNtModelGeometry(
 	>();
 
 	for (const oligo of part.oligos) {
-		const highlighted = isOligoHighlighted(oligo, highlightContext);
+		const highlighted = isOligoHighlighted(oligo, highlight);
 		const highlightDim = anyHighlightActive && !highlighted;
 		const color = highlightDim ? DIM_COLOR : new THREE.Color(oligo.color);
 		for (const segment of oligo.segments) {
@@ -486,35 +463,40 @@ export interface BuildResult {
 	crossovers: THREE.Group;
 	/** World-space center of all helices — use as OrbitControls target */
 	center: THREE.Vector3;
+	/** What the line view drew, for click picking; null in NT-model mode. */
+	pickIndex: LinePickIndex | null;
 }
 
-const DEFAULT_HIGHLIGHT_CONTEXT: Record<CanHighlight, boolean> = {
-	scaffold: false,
-	circular_strand: false,
-	modification_site: false,
-	longer_than_90: false,
-	shorter_than_15: false,
-};
-
-function isOligoHighlighted(oligo: Oligo, h: Record<CanHighlight, boolean>): boolean {
-	if (h.scaffold && oligo.isScaffold) return true;
-	if (h.circular_strand && oligo.isCircular) return true;
-	if (h.longer_than_90 && oligo.length > 90) return true;
-	if (h.shorter_than_15 && oligo.length < 15) return true;
-	return false;
+function excludeHiddenRegions(
+	part: Part,
+	filterSegments: Set<OligoSegment> | null,
+	hiddenRegionIds?: ReadonlySet<string>
+): Set<OligoSegment> | null {
+	if (!hiddenRegionIds?.size) return filterSegments;
+	const kept = new Set<OligoSegment>();
+	for (const oligo of part.oligos) {
+		for (const seg of oligo.segments) {
+			if (filterSegments && !filterSegments.has(seg)) continue;
+			if (!hiddenRegionIds.has(part.getRegionForVh(seg.inVirtualHelix).id)) kept.add(seg);
+		}
+	}
+	return kept;
 }
 
 export function buildScene(
 	part: Part,
 	showNtModel = false,
-	highlightContext: Record<CanHighlight, boolean> = DEFAULT_HIGHLIGHT_CONTEXT,
-	filterSegments: Set<OligoSegment> | null = null,
+	highlight: OligoHighlight = NO_OLIGO_HIGHLIGHT,
+	segmentFilter: Set<OligoSegment> | null = null,
 	focusedSegments: Set<OligoSegment> | null = null,
 	segPositionOverrides?: Map<string, BlockTransformOverride>,
 	/** Crossover length ratio per constraint ID. When present, crossover arcs are colored by stress instead of oligo color. */
-	stressMap?: Map<string, number>
+	stressMap?: Map<string, number>,
+	hiddenRegionIds?: ReadonlySet<string>
 ): BuildResult {
 	const group = new THREE.Group();
+	const filterSegments = excludeHiddenRegions(part, segmentFilter, hiddenRegionIds);
+	const pick = showNtModel ? null : new LinePickIndexBuilder();
 
 	// Collect per-VH frames and twist params for all geometry; keyed by vh.index
 	const vhFrames = new Map<number, VirtualHelixFrame>();
@@ -563,6 +545,7 @@ export function buildScene(
 			twistPerBaseDeg: region.twistPerBaseInDeg,
 		});
 
+		if (hiddenRegionIds?.has(region.id)) continue;
 		const occ = vhOccupied.get(vh.index);
 		if (!occ) continue; // no strands → hide cylinder entirely
 		const clipLo = Math.max(0, occ.lo - CYLINDER_MARGIN_BP);
@@ -575,14 +558,14 @@ export function buildScene(
 	group.add(labels);
 
 	// ── Step 2: draw strands as twisted colored lines ─────────────────────
-	const anyHighlightActive = Object.values(highlightContext).some(Boolean);
+	const anyHighlightActive = anyOligoHighlight(highlight.flags);
 	const anyFocusActive = (focusedSegments?.size ?? 0) > 0;
 
 	const ntEndpointPositions = showNtModel
 		? addNtModelGeometry(
 				group,
 				part,
-				highlightContext,
+				highlight,
 				filterSegments,
 				focusedSegments,
 				segPositionOverrides
@@ -596,7 +579,7 @@ export function buildScene(
 		const prev = new Float32Array(3);
 
 		for (const oligo of part.oligos) {
-			const highlighted = isOligoHighlighted(oligo, highlightContext);
+			const highlighted = isOligoHighlighted(oligo, highlight);
 			const highlightDim = anyHighlightActive && !highlighted;
 			const color = highlightDim ? DIM_COLOR : new THREE.Color(oligo.color);
 
@@ -614,6 +597,8 @@ export function buildScene(
 
 				const override = segPositionOverrides?.get(seg.id);
 				const radial1 = vhRadial1.get(seg.inVirtualHelix.index)!;
+
+				const pickItem = pick!.addItem({ kind: 'segment', segment: seg }, dim);
 
 				const bucketKey = `${color.getHexString()}:${dim ? '1' : '0'}`;
 				let bucket = strandBuckets.get(bucketKey);
@@ -644,6 +629,7 @@ export function buildScene(
 					}
 					if (i > 0) {
 						bucket.positions.push(prev[0], prev[1], prev[2], tmp[0], tmp[1], tmp[2]);
+						pick!.addPiece(pickItem, prev, tmp, physStart + i - 1, physStart + i);
 					}
 					prev[0] = tmp[0];
 					prev[1] = tmp[1];
@@ -663,6 +649,7 @@ export function buildScene(
 				transparent: bucket.dim,
 				opacity: bucket.dim ? DIMMED_FATLINE_OPACITY : 1,
 			});
+			if (bucket.dim) drawOncePerPixel(mat, nextStencilRef());
 			group.add(new LineSegments2(geo, mat));
 		}
 	}
@@ -672,7 +659,7 @@ export function buildScene(
 	// `.modification`. Only an oligo's overall termini can carry one.
 	if (!showNtModel) {
 		for (const oligo of part.oligos) {
-			const highlightDim = anyHighlightActive && !isOligoHighlighted(oligo, highlightContext);
+			const highlightDim = anyHighlightActive && !isOligoHighlighted(oligo, highlight);
 			for (const end of [oligo.fivePrime, oligo.threePrime]) {
 				if (!end || !end.modification) continue;
 				const seg = end.segment;
@@ -723,7 +710,7 @@ export function buildScene(
 	const stressDim = { positions: [] as number[], colors: [] as number[] };
 
 	for (const oligo of part.oligos) {
-		const highlighted = isOligoHighlighted(oligo, highlightContext);
+		const highlighted = isOligoHighlighted(oligo, highlight);
 		const highlightDim = anyHighlightActive && !highlighted;
 		const oligoColor = highlightDim ? DIM_COLOR : new THREE.Color(oligo.color);
 		for (const seg of oligo.segments) {
@@ -811,6 +798,15 @@ export function buildScene(
 			const constraintId = `${seg.id}:3-${toSeg.id}:5`;
 			const stress = stressMap?.get(constraintId);
 			const arcPoints = new THREE.QuadraticBezierCurve3(from3D, mid, to3D).getPoints(20);
+			if (pick) {
+				const pickItem = pick.addItem({ kind: 'xover', segment: seg, toSegment: toSeg }, dim);
+				const bp = threePrime.index;
+				for (let i = 0; i < 20; i += 4) {
+					const a = arcPoints[i],
+						b = arcPoints[i + 4];
+					pick.addPiece(pickItem, [a.x, a.y, a.z], [b.x, b.y, b.z], bp, bp);
+				}
+			}
 
 			if (stress !== undefined) {
 				const arcColor = stressToColor(stress);
@@ -848,18 +844,16 @@ export function buildScene(
 		geo.setPositions(new Float32Array(bucket.positions));
 		// In NT (watercolor) mode the arcs are softened to blend with the translucent tubes.
 		const solidOpacity = showNtModel ? NT_CROSSOVER_OPACITY : 1;
-		crossovers.add(
-			new LineSegments2(
-				geo,
-				new LineMaterial({
-					color: bucket.color,
-					linewidth: CROSSOVER_LINE_WIDTH,
-					worldUnits: true,
-					transparent: bucket.dim || showNtModel,
-					opacity: bucket.dim ? DIMMED_FATLINE_OPACITY : solidOpacity,
-				})
-			)
-		);
+		const translucent = bucket.dim || showNtModel;
+		const mat = new LineMaterial({
+			color: bucket.color,
+			linewidth: CROSSOVER_LINE_WIDTH,
+			worldUnits: true,
+			transparent: translucent,
+			opacity: bucket.dim ? DIMMED_FATLINE_OPACITY : solidOpacity,
+		});
+		if (translucent) drawOncePerPixel(mat, nextStencilRef());
+		crossovers.add(new LineSegments2(geo, mat));
 	}
 
 	if (stressSolid.positions.length > 0) {
@@ -880,13 +874,16 @@ export function buildScene(
 		crossovers.add(
 			new LineSegments2(
 				geo,
-				new LineMaterial({
-					linewidth: CROSSOVER_LINE_WIDTH,
-					worldUnits: true,
-					vertexColors: true,
-					transparent: true,
-					opacity: DIMMED_FATLINE_OPACITY,
-				})
+				drawOncePerPixel(
+					new LineMaterial({
+						linewidth: CROSSOVER_LINE_WIDTH,
+						worldUnits: true,
+						vertexColors: true,
+						transparent: true,
+						opacity: DIMMED_FATLINE_OPACITY,
+					}),
+					nextStencilRef()
+				)
 			)
 		);
 	}
@@ -905,7 +902,7 @@ export function buildScene(
 	}
 	center.divideScalar(cylEntries.length || 1);
 
-	return { group, cylinders, labels, crossovers, center };
+	return { group, cylinders, labels, crossovers, center, pickIndex: pick?.build() ?? null };
 }
 
 // ── Export-safe scene builder ──────────────────────────────────────────────
@@ -920,13 +917,15 @@ const TUBE_RADIAL_SEGS = 6; // hexagonal cross-section (low-poly, fast)
 export function buildExportScene(
 	part: Part,
 	insertEffects = true,
-	highlightContext: Record<CanHighlight, boolean> = DEFAULT_HIGHLIGHT_CONTEXT,
-	filterSegments: Set<OligoSegment> | null = null,
+	highlight: OligoHighlight = NO_OLIGO_HIGHLIGHT,
+	segmentFilter: Set<OligoSegment> | null = null,
 	focusedSegments: Set<OligoSegment> | null = null,
 	includeGrid = false,
-	segPositionOverrides?: Map<string, BlockTransformOverride>
+	segPositionOverrides?: Map<string, BlockTransformOverride>,
+	hiddenRegionIds?: ReadonlySet<string>
 ): THREE.Group {
 	const group = new THREE.Group();
+	const filterSegments = excludeHiddenRegions(part, segmentFilter, hiddenRegionIds);
 
 	// ── Occupied bp range per VH (needed for optional grid cylinders) ─────
 	const CYLINDER_MARGIN_BP = 7;
@@ -959,7 +958,7 @@ export function buildExportScene(
 			twistPerBaseDeg: region.twistPerBaseInDeg,
 		});
 
-		if (includeGrid) {
+		if (includeGrid && !hiddenRegionIds?.has(region.id)) {
 			const occ = vhOccupied.get(vh.index);
 			if (occ) {
 				const clipLo = Math.max(0, occ.lo - CYLINDER_MARGIN_BP);
@@ -969,12 +968,12 @@ export function buildExportScene(
 		}
 	}
 
-	const anyHighlightActive = Object.values(highlightContext).some(Boolean);
+	const anyHighlightActive = anyOligoHighlight(highlight.flags);
 	const anyFocusActive = (focusedSegments?.size ?? 0) > 0;
 
 	// ── Strand tubes ──────────────────────────────────────────────────────
 	for (const oligo of part.oligos) {
-		const highlighted = isOligoHighlighted(oligo, highlightContext);
+		const highlighted = isOligoHighlighted(oligo, highlight);
 		const highlightDim = anyHighlightActive && !highlighted;
 		const color = highlightDim ? DIM_COLOR : new THREE.Color(oligo.color);
 
@@ -1032,7 +1031,7 @@ export function buildExportScene(
 	// No NT-model branch exists in this builder, so this always runs (matches
 	// the Line-view-only rule in `buildScene`).
 	for (const oligo of part.oligos) {
-		const highlightDim = anyHighlightActive && !isOligoHighlighted(oligo, highlightContext);
+		const highlightDim = anyHighlightActive && !isOligoHighlighted(oligo, highlight);
 		for (const end of [oligo.fivePrime, oligo.threePrime]) {
 			if (!end || !end.modification) continue;
 			const seg = end.segment;
@@ -1071,7 +1070,7 @@ export function buildExportScene(
 
 	// ── Crossover tubes ───────────────────────────────────────────────────
 	for (const oligo of part.oligos) {
-		const highlighted = isOligoHighlighted(oligo, highlightContext);
+		const highlighted = isOligoHighlighted(oligo, highlight);
 		const highlightDim = anyHighlightActive && !highlighted;
 		const oligoColor = highlightDim ? DIM_COLOR : new THREE.Color(oligo.color);
 

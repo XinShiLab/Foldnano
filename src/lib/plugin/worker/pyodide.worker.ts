@@ -6,10 +6,11 @@
  *   INSTALL_PLUGIN — installs micropip requirements for a plugin
  *   RUN_PLUGIN     — executes a plugin's run(ctx) function, returns artifacts
  *
- * Runs as a classic script inside the opaque-origin plugin sandbox
+ * Runs as a data: module worker inside the opaque-origin plugin sandbox
  * (sandboxHost.ts); it is imported as a string via `?sandbox-worker`, never
- * as a module worker. The foldnano Python packages are inlined from `?raw`
- * imports and written into Pyodide's virtual filesystem at init time.
+ * through Vite's worker pipeline. Every module of the foldnano Python packages is inlined
+ * from `virtual:foldnano-python-packages` and written into Pyodide's virtual
+ * filesystem at init time.
  */
 
 import {
@@ -22,30 +23,10 @@ import { loadedPackageLogs, missingModuleHint } from './scriptImports';
 import { connectSourcesFromCsp, isConnectAllowed } from './connectSources';
 
 // ---------------------------------------------------------------------------
-// Bundle the foldnano Python package at build time (Vite ?raw loader)
+// The foldnano and foldnano.edit packages, every module, inlined at bundle time
+// (scripts/vite-sandbox-worker.ts)
 // ---------------------------------------------------------------------------
-import foldnanoInit from '../python/foldnano/__init__.py?raw';
-import foldnanoPlugin from '../python/foldnano/plugin.py?raw';
-import foldnanoVh from '../python/foldnano/vh.py?raw';
-import foldnanoOligo from '../python/foldnano/oligo.py?raw';
-import foldnanoIo from '../python/foldnano/io.py?raw';
-import foldnanoLogCapture from '../python/foldnano/_log_capture.py?raw';
-import foldnanoDocument from '../python/foldnano/document.py?raw';
-import foldnanoPart from '../python/foldnano/part.py?raw';
-import foldnanoRegion from '../python/foldnano/region.py?raw';
-import foldnanoPlane from '../python/foldnano/plane.py?raw';
-
-// foldnano_mini — mutable, ergonomic API. Sibling to `foldnano` (read-only).
-import foldnanoMiniInit from '../python/foldnano_mini/__init__.py?raw';
-import foldnanoMiniLoader from '../python/foldnano_mini/loader.py?raw';
-import foldnanoMiniMutations from '../python/foldnano_mini/mutations.py?raw';
-import foldnanoMiniInvariants from '../python/foldnano_mini/invariants.py?raw';
-import foldnanoMiniTransport from '../python/foldnano_mini/transport.py?raw';
-import foldnanoMiniPart from '../python/foldnano_mini/part.py?raw';
-import foldnanoMiniRegion from '../python/foldnano_mini/region.py?raw';
-import foldnanoMiniVh from '../python/foldnano_mini/vh.py?raw';
-import foldnanoMiniOligo from '../python/foldnano_mini/oligo.py?raw';
-import foldnanoMiniPlane from '../python/foldnano_mini/plane.py?raw';
+import pythonPackageFiles from 'virtual:foldnano-python-packages';
 
 // ---------------------------------------------------------------------------
 // Minimal Pyodide type surface (the worker loads Pyodide at run time, not from the npm package)
@@ -67,6 +48,7 @@ interface PyodideInterface {
 	loadPackage(names: string | string[]): Promise<void>;
 	/** Loads distribution packages the code imports; returns only packages newly loaded. */
 	loadPackagesFromImports(code: string): Promise<Array<{ name: string; version: string }>>;
+	readonly lockfile: { packages: Record<string, { name: string; imports: string[] }> };
 	globals: PyodideGlobals;
 	FS: PyodideFS;
 }
@@ -182,6 +164,18 @@ sys.stderr = _log_capture
 # Snapshot of modules present after runtime init — used to clean up zip plugin
 # modules between runs so the second run always imports fresh code.
 _base_modules = set(sys.modules.keys())
+
+def _is_plugin_module(module, plugin_run):
+    # The plugin entry module, or anything whose file or package path is inside plugin_run.
+    if getattr(module, '__name__', None) == '_plugin':
+        return True
+    prefix = plugin_run + '/'
+    if (getattr(module, '__file__', None) or '').startswith(prefix):
+        return True
+    try:
+        return any(str(p).startswith(prefix) for p in (getattr(module, '__path__', None) or []))
+    except Exception:
+        return False
 `;
 
 /**
@@ -207,6 +201,7 @@ import json as _json
 import base64 as _b64
 
 _log_capture.clear()
+_log_capture.set_sink(_stream_log)
 
 _ns = None
 _run_success = False
@@ -218,13 +213,14 @@ _run_logs_json = '[]'
 try:
     if _plugin_zip:
         import zipfile as _zf, sys as _zsys, importlib.util as _ilu, shutil as _shutil
-        # Remove any modules loaded by a previous zip run so the second run
-        # always imports fresh code (avoids stale sys.modules cache).
-        for _k in list(_zsys.modules.keys()):
-            if _k not in _base_modules:
-                del _zsys.modules[_k]
         import os as _os
         _plugin_run = '/plugin_run'
+        # Drop the modules a previous zip run imported from the plugin itself, so this run
+        # imports fresh code. Installed packages stay: extensions such as numpy refuse to
+        # load twice per process ("cannot load module more than once per process").
+        for _k, _m in list(_zsys.modules.items()):
+            if _k not in _base_modules and _is_plugin_module(_m, _plugin_run):
+                del _zsys.modules[_k]
         while _plugin_run in _zsys.path:
             _zsys.path.remove(_plugin_run)
         # Clear stale files so a removed/renamed module can't still be imported.
@@ -238,7 +234,11 @@ try:
                 raise RuntimeError(f'Zip path traversal blocked: {_member.filename}')
             _zf_obj.extract(_member, _plugin_run)
         _zsys.path.insert(0, _plugin_run)
-        _spec = _ilu.spec_from_file_location('_plugin', _plugin_run + '/plugin.py')
+        # An agent script run swaps the entrypoint; the plugin's own modules stay importable.
+        _entry = _os.path.realpath(_os.path.join(_plugin_run, _entrypoint))
+        if not _entry.startswith(_plugin_run_real + '/'):
+            raise RuntimeError(f'Entrypoint outside the plugin: {_entrypoint}')
+        _spec = _ilu.spec_from_file_location('_plugin', _entry)
         _ns = _ilu.module_from_spec(_spec)
         _spec.loader.exec_module(_ns)
     else:
@@ -295,6 +295,7 @@ except BaseException as _exc:
         _run_logs_json = _json.dumps(_log_capture.get_lines())
     except Exception:
         _run_logs_json = '[]'
+_log_capture.set_sink(None)
 `;
 
 // ---------------------------------------------------------------------------
@@ -311,8 +312,7 @@ function describeError(e: unknown): string {
 
 async function initRuntime(indexUrl: string, packageBaseUrl: string): Promise<void> {
 	try {
-		// A non-literal specifier stays a runtime import; dynamic import() works in the
-		// classic worker the sandbox runs.
+		// A non-literal specifier stays a runtime import of the pinned core.
 		const { loadPyodide } = (await import(`${indexUrl}pyodide.mjs`)) as {
 			loadPyodide: (opts: {
 				indexURL: string;
@@ -325,31 +325,19 @@ async function initRuntime(indexUrl: string, packageBaseUrl: string): Promise<vo
 		// Load micropip so plugins can install packages at activation time
 		await pyodide.loadPackage(['micropip']);
 
-		// Write foldnano package into the virtual filesystem
-		pyodide.FS.mkdir('/foldnano');
-		pyodide.FS.writeFile('/foldnano/__init__.py', foldnanoInit);
-		pyodide.FS.writeFile('/foldnano/plugin.py', foldnanoPlugin);
-		pyodide.FS.writeFile('/foldnano/vh.py', foldnanoVh);
-		pyodide.FS.writeFile('/foldnano/oligo.py', foldnanoOligo);
-		pyodide.FS.writeFile('/foldnano/io.py', foldnanoIo);
-		pyodide.FS.writeFile('/foldnano/_log_capture.py', foldnanoLogCapture);
-		pyodide.FS.writeFile('/foldnano/document.py', foldnanoDocument);
-		pyodide.FS.writeFile('/foldnano/part.py', foldnanoPart);
-		pyodide.FS.writeFile('/foldnano/region.py', foldnanoRegion);
-		pyodide.FS.writeFile('/foldnano/plane.py', foldnanoPlane);
-
-		// Write foldnano_mini package
-		pyodide.FS.mkdir('/foldnano_mini');
-		pyodide.FS.writeFile('/foldnano_mini/__init__.py', foldnanoMiniInit);
-		pyodide.FS.writeFile('/foldnano_mini/loader.py', foldnanoMiniLoader);
-		pyodide.FS.writeFile('/foldnano_mini/mutations.py', foldnanoMiniMutations);
-		pyodide.FS.writeFile('/foldnano_mini/invariants.py', foldnanoMiniInvariants);
-		pyodide.FS.writeFile('/foldnano_mini/transport.py', foldnanoMiniTransport);
-		pyodide.FS.writeFile('/foldnano_mini/part.py', foldnanoMiniPart);
-		pyodide.FS.writeFile('/foldnano_mini/region.py', foldnanoMiniRegion);
-		pyodide.FS.writeFile('/foldnano_mini/vh.py', foldnanoMiniVh);
-		pyodide.FS.writeFile('/foldnano_mini/oligo.py', foldnanoMiniOligo);
-		pyodide.FS.writeFile('/foldnano_mini/plane.py', foldnanoMiniPlane);
+		// Write the foldnano and foldnano.edit packages into the virtual filesystem
+		const packageDirs = new Set<string>();
+		for (const [file, source] of Object.entries(pythonPackageFiles)) {
+			const parents = file.split('/').slice(0, -1);
+			for (let depth = 1; depth <= parents.length; depth++) {
+				const dir = `/${parents.slice(0, depth).join('/')}`;
+				if (!packageDirs.has(dir)) {
+					pyodide.FS.mkdir(dir);
+					packageDirs.add(dir);
+				}
+			}
+			pyodide.FS.writeFile(`/${file}`, source);
+		}
 
 		// Add '/' to sys.path and install the stdout capture helper
 		await pyodide.runPythonAsync(INIT_HARNESS);
@@ -423,6 +411,7 @@ for _pkg in _micropip_pkgs:
 const RUN_GLOBALS = [
 	'_plugin_code',
 	'_plugin_zip',
+	'_entrypoint',
 	'_format',
 	'_cadnano_json_in',
 	'_foldnano_json_in',
@@ -434,12 +423,14 @@ const RUN_GLOBALS = [
 	'_run_traceback',
 	'_result_payload',
 	'_run_logs_json',
+	'_stream_log',
 ] as const;
 
 async function runPlugin(
 	requestId: string,
 	pluginCode: string,
 	isZip: boolean,
+	entrypoint: string,
 	format: string,
 	cadnanoJsonIn: string | null,
 	foldnanoJsonIn: string | null,
@@ -476,6 +467,7 @@ async function runPlugin(
 	try {
 		pyodide.globals.set('_plugin_code', pluginCode);
 		pyodide.globals.set('_plugin_zip', isZip);
+		pyodide.globals.set('_entrypoint', entrypoint);
 		pyodide.globals.set('_format', format);
 		// Since Pyodide 0.28 JS null arrives as jsnull; undefined still becomes None.
 		pyodide.globals.set('_cadnano_json_in', cadnanoJsonIn ?? undefined);
@@ -483,6 +475,10 @@ async function runPlugin(
 		pyodide.globals.set('_params_json', paramsJson ?? undefined);
 		pyodide.globals.set('_side_panel_input_json', sidePanelInputJson ?? undefined);
 		pyodide.globals.set('_active_region_id', activeRegionId ?? undefined);
+		// Each printed line reaches the panel while the run is still going (bridge onLog).
+		pyodide.globals.set('_stream_log', (message: string) =>
+			post({ type: 'PLUGIN_LOG', requestId, message })
+		);
 
 		blockedHosts = new Set();
 		await pyodide.runPythonAsync(RUN_HARNESS);
@@ -582,6 +578,39 @@ workerCtx.onmessage = (event) => {
 	handleRequest(msg);
 };
 
+/** Same lookup `loadPackagesFromImports` does, without loading anything. */
+function resolveImports(requestId: string, code: string): void {
+	if (!pyodide) {
+		post({ type: 'IMPORTS_ERROR', requestId, error: 'Runtime not initialized' });
+		return;
+	}
+	try {
+		pyodide.globals.set('_resolve_imports_code', code);
+		const found = pyodide.runPython(
+			'from pyodide.code import find_imports\nfind_imports(_resolve_imports_code)'
+		) as { toJs(): string[]; destroy(): void };
+		const imports = found.toJs();
+		found.destroy();
+		pyodide.globals.delete('_resolve_imports_code');
+		const byImport = new Map<string, string>();
+		for (const pkg of Object.values(pyodide.lockfile.packages)) {
+			for (const name of pkg.imports) byImport.set(name, pkg.name);
+		}
+		const packages = new Set<string>();
+		for (const name of imports) {
+			const pkg = byImport.get(name.split('.')[0]);
+			if (pkg) packages.add(pkg);
+		}
+		post({ type: 'IMPORTS_RESOLVED', requestId, packages: [...packages].sort() });
+	} catch (e) {
+		post({
+			type: 'IMPORTS_ERROR',
+			requestId,
+			error: e instanceof Error ? e.message : String(e),
+		});
+	}
+}
+
 function handleRequest(msg: WorkerRequest): void {
 	switch (msg.type) {
 		case 'INIT_RUNTIME':
@@ -589,6 +618,9 @@ function handleRequest(msg: WorkerRequest): void {
 			break;
 		case 'INSTALL_PLUGIN':
 			void installPlugin(msg.requestId, msg.micropipPackages, msg.preloadedWheels);
+			break;
+		case 'RESOLVE_IMPORTS':
+			resolveImports(msg.requestId, msg.code);
 			break;
 		case 'RUN_PLUGIN': {
 			const task = () => {
@@ -599,6 +631,7 @@ function handleRequest(msg: WorkerRequest): void {
 					msg.requestId,
 					msg.pluginCode ?? '',
 					msg.pluginZipData != null,
+					msg.entrypointPath ?? 'plugin.py',
 					msg.format,
 					msg.cadnanoJsonIn ?? null,
 					msg.foldnanoJsonIn ?? null,

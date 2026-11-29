@@ -57,6 +57,21 @@ class MockStorageProvider implements StorageProvider {
 }
 
 describe('EditorViewContext', () => {
+	it('keeps the mesh draft scale when a new one would overflow its coordinates', () => {
+		const editorViewContext = new EditorViewContext();
+		editorViewContext.meshDraft = {
+			mesh: { vertices: [[10, 0, 0]], faces: [], edges: [] },
+			fileName: 'mesh.ply',
+			scale: 1,
+		};
+
+		editorViewContext.setMeshDraftScale(2);
+		expect(editorViewContext.meshDraft.scale).toBe(2);
+
+		editorViewContext.setMeshDraftScale(1e308);
+		expect(editorViewContext.meshDraft.scale).toBe(2);
+	});
+
 	it('keeps the UI facade aligned with the document session after document replacement and reset', () => {
 		const editorViewContext = new EditorViewContext();
 		const replacement = new FoldnanoDocument('doc-shared-session', 'Shared Session');
@@ -119,6 +134,66 @@ describe('EditorViewContext', () => {
 		expect(editorViewContext.strandViewContext.csCursorIdx).toBe(17);
 	});
 
+	it('persists the oligo length highlight limits', async () => {
+		const storage = new StorageManager('memory');
+		storage.registerProvider('memory', new MockStorageProvider());
+		const editorViewContext = new EditorViewContext();
+		editorViewContext.session.replaceStorageManagerForTesting(storage);
+		editorViewContext.session.replaceCurrentDocumentForTesting(
+			new FoldnanoDocument('doc-length-limits', 'Length Limits')
+		);
+		editorViewContext.strandViewContext.oligoLengthLimits = { longerThan: 60, shorterThan: 21 };
+		editorViewContext.strandViewContext.highlightContext.longer_than = true;
+
+		await editorViewContext.saveContextToLocalStorage();
+		editorViewContext.strandViewContext.oligoLengthLimits = { longerThan: 90, shorterThan: 15 };
+		editorViewContext.strandViewContext.highlightContext = {
+			...editorViewContext.strandViewContext.highlightContext,
+			longer_than: false,
+		};
+		await editorViewContext.loadContextFromLocalStorage();
+
+		expect(editorViewContext.strandViewContext.oligoLengthLimits).toEqual({
+			longerThan: 60,
+			shorterThan: 21,
+		});
+		expect(editorViewContext.strandViewContext.highlightContext.longer_than).toBe(true);
+	});
+
+	it('maps saved fixed-length highlight keys onto the editable ones', async () => {
+		const provider = new MockStorageProvider();
+		const storage = new StorageManager('memory');
+		storage.registerProvider('memory', provider);
+		const editorViewContext = new EditorViewContext();
+		editorViewContext.session.replaceStorageManagerForTesting(storage);
+		editorViewContext.session.replaceCurrentDocumentForTesting(
+			new FoldnanoDocument('doc-legacy-highlight', 'Legacy Highlight')
+		);
+		await editorViewContext.saveContextToLocalStorage();
+		const saved = JSON.parse(editorViewContext.serializableContextSignature);
+		saved.highlightContext = { scaffold: true, longer_than_90: false, shorter_than_15: true };
+		delete saved.oligoLengthLimits;
+		await provider.saveContext('doc-legacy-highlight', saved);
+
+		await editorViewContext.loadContextFromLocalStorage();
+
+		const ctx = editorViewContext.strandViewContext;
+		expect(Object.keys(ctx.highlightContext).sort()).toEqual(
+			[
+				'circular_strand',
+				'longer_than',
+				'modification_site',
+				'scaffold',
+				'shorter_than',
+				'sticky_end_matches',
+			].sort()
+		);
+		expect(ctx.highlightContext.scaffold).toBe(true);
+		expect(ctx.highlightContext.shorter_than).toBe(true);
+		expect(ctx.highlightContext.longer_than).toBe(false);
+		expect(ctx.oligoLengthLimits).toEqual({ longerThan: 90, shorterThan: 15 });
+	});
+
 	it('clears plane-viewer selections when the active region changes', () => {
 		const editorViewContext = new EditorViewContext();
 		const doc = new FoldnanoDocument('doc-region-selection', 'Region Selection');
@@ -155,6 +230,30 @@ describe('EditorViewContext', () => {
 		expect([...editorViewContext.strandViewContext.selected.ends]).toEqual([]);
 		expect([...editorViewContext.selectedFreeformVhIndices]).toEqual([]);
 		expect([...editorViewContext.selectedLatticeVhIndices]).toEqual([]);
+	});
+
+	it('moves the cross-section cursor to the region being activated, kept within its length', () => {
+		const editorViewContext = new EditorViewContext();
+		const doc = new FoldnanoDocument('doc-cs-follows-region', 'CS Follows Region');
+		const region = doc.addNewPart('HONEYCOMB').getDefaultRegion();
+		editorViewContext.session.replaceCurrentDocumentForTesting(doc);
+		const strandCtx = editorViewContext.strandViewContext;
+
+		strandCtx.activeCsRegionId = 'elsewhere';
+		strandCtx.csCursorIdx = region.maxBase + 50;
+		editorViewContext.setActiveRegion(region.id);
+		expect(strandCtx.activeCsRegionId).toBe(region.id);
+		expect(strandCtx.csCursorIdx).toBe(region.maxBase - 1);
+
+		// A cursor left in another region comes back when the active region is activated again.
+		strandCtx.activeCsRegionId = 'elsewhere';
+		strandCtx.csCursorIdx = 5;
+		editorViewContext.setActiveRegion(region.id);
+		expect(strandCtx.activeCsRegionId).toBe(region.id);
+		expect(strandCtx.csCursorIdx).toBe(5);
+
+		editorViewContext.setActiveRegion(null);
+		expect(strandCtx.activeCsRegionId).toBe(region.id);
 	});
 
 	it('wires the plugin registry busy check to the real plugin coordinator', async () => {
@@ -202,5 +301,47 @@ describe('EditorViewContext', () => {
 		expect(editorViewContext.pluginRegistry.get('install-gate-wiring-test')?.manifest.version).toBe(
 			'1.0.0'
 		);
+	});
+
+	describe('owned plugin editors', () => {
+		const owned = (id: string): PluginManifest => ({
+			schemaVersion: 2,
+			id,
+			name: id,
+			version: '1.0.0',
+			format: 'foldnano_edit',
+			applyStrategy: 'replayMutationLog',
+		});
+
+		it('keeps several editors open at once', () => {
+			const editorViewContext = new EditorViewContext();
+			editorViewContext.openPluginEditor('local.aaaaaaaa');
+			editorViewContext.openPluginEditor('local.bbbbbbbb');
+
+			expect([...editorViewContext.pluginEditorIds]).toEqual(['local.aaaaaaaa', 'local.bbbbbbbb']);
+			expect(editorViewContext.sidePanelTab).toBe('plugin:local.bbbbbbbb');
+
+			editorViewContext.poppedOutPluginPanels.add('local.bbbbbbbb');
+			editorViewContext.closePluginEditor('local.bbbbbbbb');
+			expect([...editorViewContext.pluginEditorIds]).toEqual(['local.aaaaaaaa']);
+			expect(editorViewContext.poppedOutPluginPanels.has('local.bbbbbbbb')).toBe(false);
+			expect(editorViewContext.sidePanelTab).toBe('PLUGIN');
+		});
+
+		it('reopens the editor of every owned plugin with a draft after a reload', async () => {
+			const { foldnanoIndexedDb } =
+				await import('$lib/services/storage/indexeddb/FoldnanoIndexedDb');
+			const authoring = { source: 'scriptLab' as const };
+			vi.mocked(foldnanoIndexedDb.loadAllPlugins).mockResolvedValueOnce([
+				{ id: 'local.aaaaaaaa', manifest: owned('local.aaaaaaaa'), authoring, draftCode: 'a' },
+				{ id: 'local.bbbbbbbb', manifest: owned('local.bbbbbbbb'), authoring },
+				{ id: 'local.cccccccc', manifest: owned('local.cccccccc'), authoring, draftCode: 'c' },
+			]);
+			const editorViewContext = new EditorViewContext();
+			await editorViewContext.pluginRegistry.ready;
+			await Promise.resolve();
+
+			expect([...editorViewContext.pluginEditorIds]).toEqual(['local.aaaaaaaa', 'local.cccccccc']);
+		});
 	});
 });

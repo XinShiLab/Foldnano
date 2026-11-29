@@ -1,4 +1,3 @@
-import type Konva from 'konva';
 import type { EditorMode } from '../core/modes';
 import type { ViewContext } from '../core/views';
 import { reportError } from '$lib/errorReporting';
@@ -27,8 +26,6 @@ export interface Tool {
 	onExit?(ctx: ViewContext): void;
 	onPointer?(evt: PointerEvt, ctx: ViewContext): void;
 	onKey?(e: KeyboardEvent, ctx: ViewContext): void;
-	mountOverlay?(layer: Konva.Layer, ctx: ViewContext): void;
-	unmountOverlay?(layer: Konva.Layer, ctx: ViewContext): void;
 }
 
 // New: behavior plugin interface
@@ -55,9 +52,12 @@ export class ToolController {
 		behaviors: ToolBehavior[] = []
 	) {
 		this.registry = new Map(tools.map((t) => [t.name, t]));
-		this.active = this.require(getMode());
-		this.active.onEnter?.(ctx);
 		this.ctx = ctx;
+		// A mode without a tool (PAN) starts suspended, as `syncMode` would leave it.
+		const initial = this.registry.get(getMode());
+		this.active = initial ?? tools[0];
+		if (initial) this.active.onEnter?.(ctx);
+		else this.suspended = true;
 		this.getMode = getMode;
 		this.behaviors = behaviors; // store behaviors
 	}
@@ -72,9 +72,7 @@ export class ToolController {
 	setMode(m: EditorMode) {
 		if (m === this.active.name) return;
 		this.active.onExit?.(this.ctx);
-		// this.active?.unmountOverlay?.(this.ctx.overlay, this.ctx);
 		this.active = this.require(m);
-		// this.active?.mountOverlay?.(this.ctx.overlay, this.ctx);
 		this.active.onEnter?.(this.ctx);
 	}
 
