@@ -27,6 +27,7 @@ SvelteKit route map for the editor. The runtime working copy lives in **IndexedD
 | `/oligos/diff`              | `src/routes/oligos/diff/+page.*`    | Local saved-document oligo report diff          |
 | `/toc`                      | `src/routes/toc/+page.svelte`       | Saved-documents list (sort, source filter)      |
 | `/privacy`                  | `src/routes/privacy/+page.svelte`   | Privacy notice — cookies/storage inventory      |
+| `/support`                  | `src/routes/support/+page.svelte`   | Support asks; map of labs and visitor countries |
 | `/docs`, `/docs/[...slug]`  | `src/routes/docs/**`                | Doc site (user guide, plugin dev, contributors) |
 | `/testpage`                 | `src/routes/testpage/+page.svelte`  | Internal dev/debug                              |
 | `/api/auth/github`          | …                                   | GitHub OAuth init (optional `returnTo`)         |

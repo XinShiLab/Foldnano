@@ -3,6 +3,8 @@
 	import type { Attachment } from 'svelte/attachments';
 	import { SvelteMap } from 'svelte/reactivity';
 
+	import HeartHandshake from '@lucide/svelte/icons/heart-handshake';
+
 	import { resolve } from '$app/paths';
 	import * as Kbd from '$lib/components/ui/kbd/index.js';
 
@@ -57,9 +59,12 @@
 
 	// Rendered note sizes, measured before layout; keys are the target element, 'hover', or a
 	// fixed card id.
-	const sizes = new SvelteMap<NoteKey | 'shortcuts' | 'pill', { width: number; height: number }>();
+	const sizes = new SvelteMap<
+		NoteKey | 'shortcuts' | 'pill' | 'support',
+		{ width: number; height: number }
+	>();
 
-	function trackSize(key: NoteKey | 'shortcuts' | 'pill'): Attachment<HTMLElement> {
+	function trackSize(key: NoteKey | 'shortcuts' | 'pill' | 'support'): Attachment<HTMLElement> {
 		return (element) => {
 			const observer = new ResizeObserver(() =>
 				sizes.set(key, { width: element.offsetWidth, height: element.offsetHeight })
@@ -225,6 +230,13 @@
 		if (pill) {
 			const top = firstVisit ? PILL_TOP : viewportHeight - FIXED_INSET - pill.height;
 			obstacles.push({ left: (viewportWidth - pill.width) / 2, top, ...pill });
+		}
+		const support = sizes.get('support');
+		if (support) {
+			const left = firstVisit
+				? (viewportWidth - support.width) / 2
+				: viewportWidth - FIXED_INSET - support.width;
+			obstacles.push({ left, top: viewportHeight - FIXED_INSET - support.height, ...support });
 		}
 		return obstacles;
 	});
@@ -423,6 +435,24 @@
 		>
 			Close <Kbd.Root class="h-4 bg-primary-foreground/20 text-primary-foreground">Esc</Kbd.Root>
 		</button>
+	</div>
+
+	<!-- Bottom centre while the welcome pill is at the top; otherwise the exit pill holds the
+	     centre, so this moves to the corner (clear of the first-visit privacy notice there). -->
+	<div
+		class="pointer-events-auto absolute flex items-center gap-2.5 rounded-full border border-primary/40 bg-background px-4 py-2 text-sm shadow-lg {firstVisit
+			? 'left-1/2 -translate-x-1/2'
+			: ''}"
+		style="bottom:{FIXED_INSET}px;{firstVisit ? '' : `right:${FIXED_INSET}px`}"
+		{@attach trackSize('support')}
+	>
+		<HeartHandshake class="size-4 shrink-0 text-primary" />
+		<span>Using Foldnano in your research?</span>
+		<a
+			href={resolve('/support')}
+			target="_blank"
+			class="font-semibold text-primary underline-offset-2 hover:underline">Support Foldnano</a
+		>
 	</div>
 
 	<div

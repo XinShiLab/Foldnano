@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 
 	const CONTROLLER = 'Prof. Xin Shi, Department of Chemistry, KU Leuven';
-	const LAST_UPDATED = '2026-10-25';
+	const LAST_UPDATED = '2026-11-29';
 
 	const STORAGE_ITEMS = [
 		{
@@ -145,9 +145,25 @@
 			are only available to us as totals.
 		</p>
 		<p>
+			The map on the <a href={resolve('/support')}>Support</a> page shades the countries and regions these
+			totals come from, once a few visitors have come from one. It shows no counts and nothing about any
+			single visitor.
+		</p>
+		<p>
 			Before anything is sent, Foldnano removes document identifiers and all query parameters from
 			the page address, so an editor visit is recorded as <code>/editor/[docId]</code>. Your design
 			content, file names, and GitHub data are never part of these statistics.
+		</p>
+
+		<h2>Registering your lab (optional)</h2>
+		<p>
+			Foldnano never requires an account. If you choose to add your lab through the registration
+			form linked under Foldnano → Support, the form is hosted by KU Leuven on Microsoft Forms and
+			collects only what you enter: your institution and country or region, and optionally your lab
+			or PI and an email address. We use it to report the reach of Foldnano to research funders.
+			Your institution appears on the public list of users only if you tick that box; names and
+			email addresses are never published. Email is used only for release news, and only if you ask
+			for it. You can ask us to remove your entry at any time.
 		</p>
 
 		<h2>Services your browser contacts</h2>
@@ -181,9 +197,10 @@
 			Request logs, the necessary cookies above, and the anonymous usage statistics are processed on
 			the basis of our legitimate interest in operating a secure service and reporting its use to
 			research funders (GDPR Art. 6(1)(f)). GitHub data is processed only to perform the sync you
-			request (Art. 6(1)(b)). You have the right to access, correct, or erase personal data we hold,
-			to object to processing, and to lodge a complaint with a supervisory authority; in Belgium
-			this is the
+			request (Art. 6(1)(b)). Lab registrations are processed on the basis of your consent (Art.
+			6(1)(a)), which you can withdraw at any time. You have the right to access, correct, or erase
+			personal data we hold, to object to processing, and to lodge a complaint with a supervisory
+			authority; in Belgium this is the
 			<a href="https://www.dataprotectionauthority.be">Data Protection Authority</a>.
 		</p>
 

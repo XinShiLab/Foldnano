@@ -11,6 +11,7 @@ pnpm preview      # preview production build
 pnpm check        # svelte-kit sync + svelte-check (type checking)
 pnpm format       # auto-format with prettier
 pnpm whats-new:draft  # draft About → What's New entries from user-facing commits since the last review
+pnpm usage:countries  # fold last month's visitor countries (Vercel Web Analytics) into the /support map; needs VERCEL_TOKEN
 
 # Tests — prefer the scoped variants; the full run is slow (~19s, golden suites dominate)
 pnpm test         # only suites affected by uncommitted changes (vitest --changed) — default inner loop
@@ -75,6 +76,7 @@ once to returning users as a bottom-right card (rarely; major changes only). See
 | Design guards (shared shape / integrity / export checks)          | `docs/design-guards.md`                                         |
 | Commands, undo/redo, history mementos                             | `docs/commands-and-history.md`                                  |
 | Workspace help (`?` overlay, `help()` attachment, first visit)    | `docs/workspace-help.md`                                        |
+| Support tab, `/support` map (labs + visitor countries)            | `docs/support-and-reach.md`                                     |
 | Toasts via `notify()`, per-tab notification list                  | `docs/notifications.md`                                         |
 | Routes, page wiring, multi-tab init                               | `docs/routes-guide.md`                                          |
 | Landing page (`/`), 3D hero, featured design                      | `docs/landing-page.md`                                          |

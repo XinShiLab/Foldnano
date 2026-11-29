@@ -16,7 +16,8 @@ previews a real design in an interactive 3D hero.
 
 Top to bottom: hero (3D + text panel), editor showcase (tabbed screenshots), the feature card
 grid (the last card, "Build on Foldnano", links the plugin development guide), a closing call to
-action, and the footer (maintainer and license line). The hero and the closing CTA both link "open an example design": the editor's
+action (with an "Add your lab to the map" line to `/support`), and the footer (maintainer and license
+line). The header nav and the footer both link `/support` (see `support-and-reach.md`). The hero and the closing CTA both link "open an example design": the editor's
 `?url=` loader pointed at the featured design (`exampleHref`, made absolute from the page URL
 because the loader only accepts absolute http(s) URLs).
 

@@ -30,7 +30,7 @@ in `src/lib/server/docsContent.ts`, the one place that globs `src/content`.
 `pageLinks` snippet rendered in two places: the sticky sidebar (md+) and the menu-button panel
 under the header (below lg it carries the category tabs; below md also the page list). The panel
 closes on `afterNavigate`. Wide prose tables scroll horizontally below md (`src/app.css`).
-The footer carries the documentation license line (see § License).
+The footer carries the documentation license line (see § License) and a one-line link to `/support`.
 
 ## License
 

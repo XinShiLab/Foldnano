@@ -309,6 +309,12 @@ ctx.set_result_mutation_log(part.mutation_log)`;
 						Docs
 					</a>
 					<a
+						href={resolve('/support')}
+						class="rounded-[10px] px-3 py-1.5 text-[var(--landing-muted)] transition-colors hover:text-[var(--landing-ink)]"
+					>
+						Support
+					</a>
+					<a
 						href={GITHUB_URL}
 						target="_blank"
 						rel="noopener"
@@ -523,6 +529,14 @@ ctx.set_result_mutation_log(part.mutation_log)`;
 					</a>
 					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				</div>
+				<p class="mt-8 text-sm text-[var(--landing-muted)]">
+					Using Foldnano in your research?
+					<a
+						href={resolve('/support')}
+						class="font-medium text-[var(--landing-ink)] underline-offset-2 hover:underline"
+						>Add your lab to the map</a
+					>
+				</p>
 			</section>
 		</main>
 
@@ -550,6 +564,7 @@ ctx.set_result_mutation_log(part.mutation_log)`;
 				<nav class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
 					<a href={resolve('/editor')} class="hover:text-[var(--landing-ink)]">Editor</a>
 					<a href={resolve('/docs')} class="hover:text-[var(--landing-ink)]">Docs</a>
+					<a href={resolve('/support')} class="hover:text-[var(--landing-ink)]">Support</a>
 					<a href={resolve('/privacy')} class="hover:text-[var(--landing-ink)]">Privacy</a>
 					<a
 						href={GITHUB_URL}

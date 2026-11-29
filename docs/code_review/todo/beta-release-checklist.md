@@ -22,6 +22,12 @@ gate titles, a use-with-caution note); drop the "beta" badge at 1.0.
 
 ## After the beta
 
+- [ ] **Lab registration form** (added 2026-11-29). Create the Microsoft Forms form on the KU
+      Leuven account ("Anyone can respond"; fields: institution, country or region, lab or PI
+      and email optional, consent to public listing, opt-in to release news) and replace the
+      `REGISTER_LAB_URL` placeholder in `src/lib/support/support.ts` before the Support tab and
+      `/support` page ship. Then build the "Used by" map on the landing page from `USING_INSTITUTIONS`
+      and a script that turns the form export into entries (see `docs/support-and-reach.md`).
 - [ ] **Design file-name safeguards: check in the browser** (landed 2026-11-08 on
       `dev/wireframe`; unit-tested, not yet tried in the UI). One name rule for every entry point
       (`validateDesignName`), case-insensitive folder clashes that block (toolbar rename, Files

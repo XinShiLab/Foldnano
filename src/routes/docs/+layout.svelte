@@ -206,7 +206,9 @@
 					target="_blank"
 					rel="license noopener noreferrer"
 					class="underline hover:text-foreground">CC BY 4.0</a
-				>. Code samples are MIT.
+				>. Code samples are MIT. Using Foldnano in your research?
+				<a href={resolve('/support')} class="underline hover:text-foreground">Support it</a>
+				by adding your lab or citing it.
 			</p>
 		</footer>
 	</div>
