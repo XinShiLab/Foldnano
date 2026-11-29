@@ -121,6 +121,15 @@ user never knew the old behaviour.
   list gestures that work anywhere in the shortcut card, and use a canvas anchor only for a
   visible landmark whose gesture can't be guessed (see Canvas anchors).
 
+## Support pill
+
+A small pill links `/support` ("Using Foldnano in your research? Support Foldnano", styled like the exit pill), on every open,
+the first-visit welcome included. It is its own pinned element, kept out of the exit pill so that
+one stays short: bottom centre while the welcome sits at the top, bottom right otherwise (the
+exit pill takes the centre; the corner is where the privacy notice sits on a first visit). Like
+the other pinned cards it is a `fixedObstacles` entry, so notes flow around it. See
+`support-and-reach.md`.
+
 ## Boundaries / Don'ts
 
 - **Don't render from the attachment.** Keep `help()` registration-only; all drawing belongs in
@@ -132,5 +141,7 @@ user never knew the old behaviour.
   the decision is known before the editor mounts, and it is listed on `/privacy`.
 - **Don't register a canvas anchor per object** (every helix, every region) or one whose
   `getRect()` walks the design. One anchor per kind of object, constant-time measurement.
+- **Don't fold the support link back into the exit pill.** The pill is the way out and must stay
+  short; the ask has its own pinned element.
 - **Don't wrap controls in a help component.** Wrappers break toggle groups, button groups and
   pane layouts; the attachment adds no DOM.

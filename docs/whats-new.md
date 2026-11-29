@@ -61,6 +61,8 @@ interface WhatsNewEntry {
 
 ## Display (`AboutDialog.svelte`)
 
+The dialog's other tabs are Support (see `support-and-reach.md`), Project and License.
+
 - Header: `v{displayVersion()} · {APP_COMMIT}` (`package.json` version + short build commit, both
   injected by `vite.config.ts` `define`). `displayVersion` (`appInfo.ts`) adds ` (beta)` to any
   0.x version; saved files and error reports keep the plain `APP_VERSION`.

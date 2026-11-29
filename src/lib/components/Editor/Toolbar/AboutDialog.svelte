@@ -7,6 +7,7 @@
 	import { APP_COMMIT, displayVersion } from '$lib/appInfo';
 	import { guideHref } from '$lib/components/help/help';
 	import { PYODIDE_PYTHON_VERSION, PYODIDE_VERSION } from '$lib/plugin/worker/pyodideConfig';
+	import { CITATION_URL, REGISTER_LAB_URL, REPO_URL } from '$lib/support/support';
 	import {
 		RECENT_WINDOW_MONTHS,
 		publishedWhatsNew,
@@ -17,8 +18,7 @@
 
 	let { open = $bindable() }: { open: boolean } = $props();
 
-	type AboutTab = 'whats-new' | 'author' | 'license';
-	const REPO_URL = 'https://github.com/XinShiLab/foldnano';
+	type AboutTab = 'whats-new' | 'support' | 'author' | 'license';
 
 	let activeTab = $state<AboutTab>('whats-new');
 
@@ -105,6 +105,7 @@
 		<Tabs.Root bind:value={activeTab} class="flex min-h-0 flex-1 flex-col overflow-hidden">
 			<Tabs.List variant="line" class="w-full border-b border-border px-4">
 				<Tabs.Trigger value="whats-new" class="flex-1 text-xs">What's New</Tabs.Trigger>
+				<Tabs.Trigger value="support" class="flex-1 text-xs">Support</Tabs.Trigger>
 				<Tabs.Trigger value="author" class="flex-1 text-xs">Project</Tabs.Trigger>
 				<Tabs.Trigger value="license" class="flex-1 text-xs">License</Tabs.Trigger>
 			</Tabs.List>
@@ -133,7 +134,75 @@
 					</section>
 				</Tabs.Content>
 
+				<Tabs.Content value="support" class="mt-0 p-0">
+					<section class="space-y-4">
+						<div>
+							<h3 class="font-semibold">Support Foldnano</h3>
+							<p class="mt-1 text-muted-foreground">
+								Foldnano is free, open source and funded by research grants. Funders want to know
+								who uses it, so these small steps help keep it going. None of them is needed to use
+								the app.
+							</p>
+						</div>
+						<ul class="space-y-3">
+							<li class="flex items-start justify-between gap-4">
+								<div>
+									<p class="font-medium">Add your lab</p>
+									<p class="text-muted-foreground">
+										Tell us your institution and country or region. It takes two minutes and needs
+										no account. We list your institution publicly only if you agree.
+									</p>
+								</div>
+								<Button
+									size="sm"
+									class="shrink-0"
+									href={REGISTER_LAB_URL}
+									target="_blank"
+									rel="noopener">Add your lab</Button
+								>
+							</li>
+							<li class="flex items-start justify-between gap-4">
+								<div>
+									<p class="font-medium">Cite Foldnano</p>
+									<p class="text-muted-foreground">
+										If Foldnano helped with a paper, poster or thesis, please cite it.
+									</p>
+								</div>
+								<Button
+									size="sm"
+									variant="outline"
+									class="shrink-0"
+									href={CITATION_URL}
+									target="_blank"
+									rel="noopener">How to cite</Button
+								>
+							</li>
+							<li class="flex items-start justify-between gap-4">
+								<div>
+									<p class="font-medium">Star the repository</p>
+									<p class="text-muted-foreground">A GitHub star is a quick public vote.</p>
+								</div>
+								<Button
+									size="sm"
+									variant="outline"
+									class="shrink-0"
+									href={REPO_URL}
+									target="_blank"
+									rel="noopener">Star on GitHub</Button
+								>
+							</li>
+						</ul>
+						<p class="text-muted-foreground">
+							See which institutions use Foldnano on the
+							<a href={resolve('/support')} target="_blank" class="text-foreground underline"
+								>map of users</a
+							>.
+						</p>
+					</section>
+				</Tabs.Content>
+
 				<Tabs.Content value="author" class="mt-0 p-0">
+					<!-- eslint-disable svelte/no-navigation-without-resolve -- external GitHub links from $lib/support/support -->
 					<section class="space-y-2">
 						<h3 class="font-semibold">Project</h3>
 						<p>
@@ -150,17 +219,13 @@
 							<li>
 								<a href="{REPO_URL}/issues" target="_blank" class="underline">Report a bug</a>
 							</li>
-							<li>
-								<a href="{REPO_URL}/blob/main/CITATION.cff" target="_blank" class="underline"
-									>How to cite Foldnano</a
-								>
-							</li>
 						</ul>
 						<p class="text-muted-foreground">
 							Your designs stay in this browser unless you sync them to GitHub.
 							<a href={resolve('/privacy')} target="_blank" class="underline">Privacy details</a>
 						</p>
 					</section>
+					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				</Tabs.Content>
 
 				<Tabs.Content value="license" class="mt-0 p-0">
