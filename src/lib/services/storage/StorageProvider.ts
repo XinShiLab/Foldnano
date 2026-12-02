@@ -73,6 +73,9 @@ export interface StorageProvider {
 	/** How many backups a document has, without loading their snapshots (optional) */
 	countLocalBackups?(docId: string): Promise<number>;
 
+	/** Fills `DocumentMetadata.fingerprint` where it was never computed; returns how many (optional) */
+	fillMissingFingerprints?(): Promise<number>;
+
 	/**
 	 * Get storage usage information (optional, may not apply to all providers)
 	 */
