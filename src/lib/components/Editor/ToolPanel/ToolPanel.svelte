@@ -13,6 +13,7 @@
 	import RegionCreationPanel from './RegionCreationPanel.svelte';
 	import CircularScaffoldMapPanel from './CircularScaffoldMapPanel.svelte';
 	import StickyEndsPanel from './StickyEndsPanel.svelte';
+	import OverlapsPanel from './OverlapsPanel.svelte';
 	import { getEditorViewContext } from '../context/EditorViewContext.svelte';
 	import { ChevronLeft, ChevronRight, GripVertical, X } from '@lucide/svelte';
 	import type { Part } from '$lib/model/Part';
@@ -69,7 +70,9 @@
 							? View3DOverlayPanel
 							: view3DToolPanelMode === 'replay'
 								? OxDnaReplayPanel
-								: View3DPanel
+								: view3DToolPanelMode === 'overlaps'
+									? OverlapsPanel
+									: View3DPanel
 					: isScaffoldMapPanel
 						? CircularScaffoldMapPanel
 						: mapModeToPanel[editorViewContext.editorMode]) as import('svelte').Component<{
@@ -88,7 +91,9 @@
 							? '3D Overlays'
 							: view3DToolPanelMode === 'replay'
 								? 'oxDNA Replay'
-								: '3D View Inspector'
+								: view3DToolPanelMode === 'overlaps'
+									? 'Overlaps'
+									: '3D View Inspector'
 					: isScaffoldMapPanel
 						? 'Circular Scaffold Map'
 						: mapModeToHeading[editorViewContext.editorMode]
@@ -133,6 +138,10 @@
 		'3D Overlays': {
 			text: 'Load an external structure (mrDNA .txt or PDB) to compare with your design in 3D.',
 			doc: '3d-overlays',
+		},
+		Overlaps: {
+			text: 'Where regions or instances take up the same space in 3D. Click one to frame it.',
+			doc: 'views',
 		},
 		'oxDNA Replay': {
 			text: 'Drop a trajectory simulated from this design’s oxDNA export, with its .top, to watch each strand move in its own color.',

@@ -72,6 +72,7 @@ once to returning users as a bottom-right card (rarely; major changes only). See
 | Repeat units (duplicate selection, linked mirror oligos)          | `docs/repeat-units.md`                                          |
 | Linked Parts (read-only copies of other designs, update, guard)   | `docs/linked-parts.md`                                          |
 | Sticky ends (complementary overhangs found by sequence, 2D/3D)    | `docs/sticky-ends.md`                                           |
+| Helix overlaps in 3D (clash detection, lens, export warning)      | `docs/helix-overlaps.md`                                        |
 | Rigid-body simulation (transient, render-only)                    | `docs/rigid-body-simulation.md`                                 |
 | Design guards (shared shape / integrity / export checks)          | `docs/design-guards.md`                                         |
 | Commands, undo/redo, history mementos                             | `docs/commands-and-history.md`                                  |

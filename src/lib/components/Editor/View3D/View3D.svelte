@@ -52,6 +52,7 @@
 	} from '$lib/model/io/mrdnaExport';
 	import {
 		assemblyHasUnassignedSequence,
+		simulationExportParts,
 		type SimulationExportRequest,
 		type SimulationExportScope,
 	} from '$lib/model/io/assemblyNtModel';
@@ -99,6 +100,11 @@
 		stickyEndGeometry,
 		type StickyEndOverlay,
 	} from './stickyEndOverlay';
+	import { createOverlapOverlay, OVERLAP_COLORS, type OverlapOverlay } from './overlapOverlay';
+	import { EMPTY_OVERLAP_REPORT } from '$lib/model/overlaps/helixOverlaps';
+	import { checkHelixOverlaps, simulationOverlapScene } from '$lib/model/checks/overlaps';
+	import { designCheckPrompt } from '../designCheckPrompt.svelte';
+	import type { Vec3 } from '$lib/model/geometry3d/dnaGeometry';
 	import {
 		BASIS_PLANE_TRANSFORMS,
 		getEditorViewContext,
@@ -190,6 +196,8 @@
 		exportOxDnaFn?: ((request?: SimulationExportRequest) => void) | undefined;
 		exportMrdnaFn?: ((request?: SimulationExportRequest) => void) | undefined;
 		frameOverlayFn?: ((id: string) => void) | undefined;
+		/** Moves the camera onto a lab-space box, keeping its viewing direction. */
+		frameBoundsFn?: ((min: Vec3, max: Vec3) => void) | undefined;
 		showDesign?: boolean;
 		showCoordinateAxis?: boolean;
 		showPlanes?: boolean;
@@ -234,6 +242,7 @@
 		exportOxDnaFn = $bindable(undefined),
 		exportMrdnaFn = $bindable(undefined),
 		frameOverlayFn = $bindable(undefined),
+		frameBoundsFn = $bindable(undefined),
 		showDesign = true,
 		showCoordinateAxis = false,
 		showPlanes = false,
@@ -301,6 +310,7 @@
 	let planeSelector: PlaneSelectorResult | undefined;
 	let referenceMeshOverlay: ReferenceMeshOverlay | undefined;
 	let stickyEndOverlay = $state.raw<StickyEndOverlay | undefined>(undefined);
+	let overlapOverlay = $state.raw<OverlapOverlay | undefined>(undefined);
 
 	// ── RBS simulation state (drives geometry rebuild + bindable props) ────────
 	let simOverrides = $state<Map<string, BlockTransformOverride> | null>(null);
@@ -375,6 +385,28 @@
 		return pendingWholeAssembly
 			? assemblyHasUnassignedSequence(doc, hasUnassignedSequence)
 			: hasUnassignedSequence(part);
+	}
+
+	/** Asks before exporting duplexes that overlap as placed; true to go ahead. */
+	async function overlapsAllowExport(
+		format: string,
+		overrides: Map<string, BlockTransformOverride> | undefined
+	): Promise<boolean> {
+		// A relaxed layout has moved the blocks: the design positions no longer say where they are.
+		if (overrides) return true;
+		const parts = simulationExportParts(doc, pendingScope, part);
+		const issues = checkHelixOverlaps(
+			doc,
+			simulationOverlapScene(doc, parts, pendingWholeAssembly)
+		);
+		if (issues.length === 0) return true;
+		return designCheckPrompt.ask({
+			title: `Export ${format} with overlapping helices?`,
+			description:
+				'Some duplexes take up the same space as placed in 3D. Exporting anyway writes them where they are.',
+			proceedLabel: 'Export anyway',
+			issues,
+		});
 	}
 
 	function buildOxDnaExport(
@@ -475,6 +507,24 @@
 		camera.up.set(0, 0, 1);
 		camera.lookAt(center);
 		controls.update();
+	}
+
+	const toVector = (v: Vec3) => new THREE.Vector3(v.x, v.y, v.z);
+
+	/** Centres `box` at a distance that fits it, looking from where the camera looks now. */
+	function frameKeepingView(box: THREE.Box3): void {
+		if (!_activeCamera || !_controls || box.isEmpty()) return;
+		const camera = _activeCamera;
+		const center = box.getCenter(new THREE.Vector3());
+		const size = box.getSize(new THREE.Vector3());
+		const maxDim = Math.max(size.x, size.y, size.z, 6);
+		const dist = (maxDim / 2 / Math.tan((camera.fov * Math.PI) / 360)) * 1.8;
+		const direction = camera.position.clone().sub(_controls.target).normalize();
+		_controls.target.copy(center);
+		camera.position.copy(center).addScaledVector(direction, dist);
+		camera.lookAt(center);
+		_controls.update();
+		_markDirty?.();
 	}
 
 	// ── Clear simulation results ───────────────────────────────────────────────
@@ -1527,6 +1577,23 @@
 		_markDirty?.();
 	});
 
+	// Helix overlaps of the whole document, as placed (lab space, like the sticky ends).
+	$effect(() => {
+		const overlay = overlapOverlay;
+		if (!threeRenderer || !overlay) return;
+		const shown = editorViewContext.showOverlaps && designVisible;
+		overlay.group.visible = shown;
+		overlay.update(
+			shown ? editorViewContext.overlaps.report : EMPTY_OVERLAP_REPORT,
+			editorViewContext.overlaps.hoveredKey,
+			{
+				shading: editorViewContext.overlapShading,
+				showSoft: editorViewContext.overlapShowSoft,
+			}
+		);
+		_markDirty?.();
+	});
+
 	// Reconcile one THREE.Group per overlay instance. Rebuilds a group only when its
 	// instance's `ghost` (or data) changes; transform + visibility are handled in the
 	// next effect so a drag or Hide/Show never rebuilds GPU buffers.
@@ -1854,6 +1921,8 @@
 		partFrame.add(referenceMeshOverlay.group);
 		stickyEndOverlay = createStickyEndOverlay();
 		scene.add(stickyEndOverlay.group);
+		overlapOverlay = createOverlapOverlay();
+		scene.add(overlapOverlay.group);
 
 		// ── Expose scene-dependent functions to parent ─────────────────────────
 		downloadFn = () => downloadScreenshot(renderer, localScene, camera, `${exportFileBase}.png`);
@@ -1920,10 +1989,11 @@
 			exportGlb(exportGroup, `${exportFileBase}.glb`);
 		};
 
-		exportOxDnaFn = (request) => {
+		exportOxDnaFn = async (request) => {
 			const overrides = useRelaxedPositions ? (simOverrides ?? undefined) : undefined;
 			pendingIncludeMirrors = request?.includeMirrors ?? false;
 			pendingScope = request?.scope ?? 'activePart';
+			if (!(await overlapsAllowExport('oxDNA', overrides))) return;
 			if (needsFallbackBase()) {
 				pendingExportOverrides = overrides;
 				oxDnaDialogOpen = true;
@@ -1932,10 +2002,11 @@
 			}
 		};
 
-		exportMrdnaFn = (request) => {
+		exportMrdnaFn = async (request) => {
 			const overrides = useRelaxedPositions ? (simOverrides ?? undefined) : undefined;
 			pendingIncludeMirrors = request?.includeMirrors ?? false;
 			pendingScope = request?.scope ?? 'activePart';
+			if (!(await overlapsAllowExport('mrDNA', overrides))) return;
 			if (needsFallbackBase()) {
 				pendingExportOverrides = overrides;
 				mrdnaDialogOpen = true;
@@ -1943,6 +2014,8 @@
 				downloadMrdnaFile(simulationFileBase, buildMrdnaExport(overrides, 'T'));
 			}
 		};
+
+		frameBoundsFn = (min, max) => frameKeepingView(new THREE.Box3(toVector(min), toVector(max)));
 
 		frameOverlayFn = (id: string) => {
 			const inst = overlays.find((o) => o.id === id);
@@ -2001,6 +2074,7 @@
 			exportOxDnaFn = undefined;
 			exportMrdnaFn = undefined;
 			frameOverlayFn = undefined;
+			frameBoundsFn = undefined;
 			cancelAnimationFrame(rafId);
 
 			clearHover();
@@ -2056,6 +2130,11 @@
 				stickyEndOverlay.dispose();
 				scene!.remove(stickyEndOverlay.group);
 				stickyEndOverlay = undefined;
+			}
+			if (overlapOverlay) {
+				overlapOverlay.dispose();
+				scene!.remove(overlapOverlay.group);
+				overlapOverlay = undefined;
 			}
 
 			if (currentGroup) {
@@ -2176,6 +2255,41 @@
 				no sequence
 			</div>
 		</div>
+	{/if}
+	{#if editorViewContext.showOverlaps}
+		{@const report = editorViewContext.overlaps.report}
+		<button
+			type="button"
+			class="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-md border border-border bg-background/90 px-2 py-1 text-xs shadow-sm select-none hover:bg-muted"
+			title="Show the list of overlaps"
+			onclick={() => {
+				const toolbar = editorViewContext.view3DToolbarController;
+				if (toolbar) toolbar.toolPanelMode = 'overlaps';
+			}}
+		>
+			{#if report.groups.length === 0}
+				<span class="text-muted-foreground">No overlaps</span>
+			{:else}
+				{#if report.clashCount === 0}
+					<span class="text-muted-foreground">No dsDNA clashes</span>
+				{:else}
+					<span class="flex items-center gap-1">
+						<span class="size-2 rounded-full" style:background-color={OVERLAP_COLORS.clash}></span>
+						{report.clashCount} dsDNA {report.clashCount === 1 ? 'clash' : 'clashes'} · max {report.maxClashDepth.toFixed(
+							2
+						)} nm
+					</span>
+				{/if}
+				{#if report.softCount > 0 && editorViewContext.overlapShowSoft}
+					<span class="flex items-center gap-1">
+						<span class="size-2 rounded-full" style:background-color={OVERLAP_COLORS.soft}></span>
+						{report.softCount} with ssDNA
+					</span>
+				{:else if report.softCount > 0}
+					<span class="text-muted-foreground">{report.softCount} with ssDNA, not shown</span>
+				{/if}
+			{/if}
+		</button>
 	{/if}
 	{#if selectBox}
 		<div
