@@ -61,6 +61,10 @@ class FakeIndexedDbBackend implements IndexedDbPersistenceBackend {
 		return [...this.metadata.values()];
 	}
 
+	async fillMissingFingerprints(): Promise<number> {
+		return 0;
+	}
+
 	async importLegacyPayload(): Promise<void> {}
 
 	async getMigrationRecord(key: string) {

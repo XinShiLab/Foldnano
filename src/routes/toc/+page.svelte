@@ -32,6 +32,7 @@
 	import { onMount } from 'svelte';
 	import { notify } from '$lib/notifications/notify.svelte';
 	import DesignIdChip from '$lib/components/Editor/DesignIdChip.svelte';
+	import DesignFingerprintGlyph from '$lib/components/DesignFingerprintGlyph.svelte';
 	import { trustedNow } from '$lib/services/serverClock';
 
 	const SORT_OPTIONS = {
@@ -114,7 +115,14 @@
 	onMount(async () => {
 		await Promise.all([githubMetadataStore.hydrate(), githubExplorerStateStore.hydrate()]);
 		await loadDocuments();
+		// Designs saved before fingerprints existed get one now; the list shows them once filled.
+		if ((await storageManager.fillMissingFingerprints()) > 0) await loadDocuments();
 	});
+
+	function helixSummary(doc: DocumentMetadata): string | undefined {
+		const count = doc.fingerprint?.helixCount;
+		return count === undefined ? undefined : `${count} helix${count === 1 ? '' : 'es'}`;
+	}
 
 	async function handleDelete(docId: string, docName: string) {
 		if (confirm(`Delete "${docName}"?`)) {
@@ -309,11 +317,22 @@
 								{#each visibleDocuments as doc (doc.id)}
 									{@const meta = githubMeta[doc.id]}
 									<tr class="border-b border-border last:border-b-0 hover:bg-muted/50">
-										<td class="truncate px-3 py-1.5 font-medium">
-											<a href={resolve(`/editor/${doc.id}`)} class="hover:underline"
-												>{doc.name || UNTITLED}</a
-											>
-											<DesignIdChip id={doc.id} class="ml-1 hidden font-normal sm:inline" />
+										<td class="px-3 py-1.5 font-medium">
+											<div class="flex min-w-0 items-center gap-2">
+												<a
+													href={resolve(`/editor/${doc.id}`)}
+													tabindex="-1"
+													title={helixSummary(doc)}
+												>
+													<DesignFingerprintGlyph fingerprint={doc.fingerprint} size={24} />
+												</a>
+												<span class="truncate">
+													<a href={resolve(`/editor/${doc.id}`)} class="hover:underline"
+														>{doc.name || UNTITLED}</a
+													>
+													<DesignIdChip id={doc.id} class="ml-1 hidden font-normal sm:inline" />
+												</span>
+											</div>
 										</td>
 										<td class="hidden px-3 py-1.5 md:table-cell">
 											{#if meta}
@@ -375,24 +394,30 @@
 							<article
 								class="flex flex-col gap-4 border border-border bg-card p-4 md:flex-row md:items-center md:justify-between"
 							>
-								<div class="min-w-0">
-									<h3 class="truncate text-base font-semibold">
-										<a href={resolve(`/editor/${doc.id}`)} class="hover:underline"
-											>{doc.name || UNTITLED}</a
-										>
-									</h3>
-									<div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-										<span>Modified: {formatDate(doc.lastModified)}</span>
-										<span class="flex items-center">ID <DesignIdChip id={doc.id} /></span>
-									</div>
-									{#if meta}
-										<div
-											class="mt-1 flex items-center gap-1.5 truncate font-mono text-xs text-blue-700"
-										>
-											{@render githubIcon()}
-											{githubPath(meta)}
+								<div class="flex min-w-0 items-center gap-4">
+									<a href={resolve(`/editor/${doc.id}`)} tabindex="-1" title={helixSummary(doc)}>
+										<DesignFingerprintGlyph fingerprint={doc.fingerprint} size={72} />
+									</a>
+									<div class="min-w-0">
+										<h3 class="truncate text-base font-semibold">
+											<a href={resolve(`/editor/${doc.id}`)} class="hover:underline"
+												>{doc.name || UNTITLED}</a
+											>
+										</h3>
+										<div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+											<span>Modified: {formatDate(doc.lastModified)}</span>
+											{#if helixSummary(doc)}<span>{helixSummary(doc)}</span>{/if}
+											<span class="flex items-center">ID <DesignIdChip id={doc.id} /></span>
 										</div>
-									{/if}
+										{#if meta}
+											<div
+												class="mt-1 flex items-center gap-1.5 truncate font-mono text-xs text-blue-700"
+											>
+												{@render githubIcon()}
+												{githubPath(meta)}
+											</div>
+										{/if}
+									</div>
 								</div>
 								<div class="flex shrink-0 gap-2">
 									<Button

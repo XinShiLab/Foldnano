@@ -1,5 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import Dexie, { type Table } from 'dexie';
+import { computeDesignFingerprint } from '$lib/model/designFingerprint';
+import { migrateDocumentJson } from '$lib/model/documentFormat';
 import type { BackupReason, DocumentMetadata, LocalBackup, SaveDocumentOptions } from '../types';
 import type {
 	ErrorLogRecord,
@@ -41,6 +43,7 @@ export interface IndexedDbPersistenceBackend {
 	saveContext(docId: string, context: object): Promise<void>;
 	loadContext(docId: string): Promise<object | null>;
 	getDocumentList(): Promise<DocumentMetadata[]>;
+	fillMissingFingerprints(): Promise<number>;
 	getMigrationRecord(key: string): Promise<IndexedDbMigrationRecord | null>;
 	setMigrationRecord(record: IndexedDbMigrationRecord): Promise<void>;
 	savePlugin(record: IndexedDbPluginRecord): Promise<void>;
@@ -200,6 +203,7 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 			lastLocalPersistAt: now,
 			githubPath: existing?.githubPath,
 			repoKey: existing?.repoKey,
+			fingerprint: computeDesignFingerprint(snapshot),
 		};
 
 		await this.transaction(
@@ -339,12 +343,40 @@ export class FoldnanoIndexedDb extends Dexie implements IndexedDbPersistenceBack
 
 	async getDocumentList(): Promise<DocumentMetadata[]> {
 		const records = await this.documents.toArray();
-		return records.map(({ id, name, lastModified, lastAutoSaved }) => ({
+		return records.map(({ id, name, lastModified, lastAutoSaved, fingerprint }) => ({
 			id,
 			name,
 			lastModified,
 			lastAutoSaved,
+			...(fingerprint !== undefined ? { fingerprint } : {}),
 		}));
+	}
+
+	/**
+	 * Computes the fingerprint of documents saved before fingerprints existed; returns how many
+	 * were filled. Not a save: it only writes the derived field, and only while the snapshot is
+	 * still the one it read, so a save from the owning tab in between wins.
+	 */
+	async fillMissingFingerprints(): Promise<number> {
+		const missing = (await this.documents.toArray()).filter((r) => r.fingerprint === undefined);
+		let filled = 0;
+		for (const { id, lastModified } of missing) {
+			const snapshot = await this.loadDocument(id);
+			let fingerprint: DocumentMetadata['fingerprint'] = null;
+			try {
+				if (snapshot) fingerprint = computeDesignFingerprint(migrateDocumentJson(snapshot));
+			} catch {
+				// Unreadable or too new: keep null so it isn't retried on every visit.
+			}
+			const written = await this.transaction('rw', this.documents, async () => {
+				const current = await this.documents.get(id);
+				if (!current || current.lastModified !== lastModified) return false;
+				await this.documents.update(id, { fingerprint });
+				return true;
+			});
+			if (written) filled++;
+		}
+		return filled;
 	}
 
 	async getMigrationRecord(key: string): Promise<IndexedDbMigrationRecord | null> {

@@ -65,6 +65,15 @@ export class IndexedDbStorageProvider implements StorageProvider {
 		}
 	}
 
+	async fillMissingFingerprints(): Promise<number> {
+		try {
+			return await this.backend.fillMissingFingerprints();
+		} catch (e) {
+			reportError(e, 'storage:indexeddb:fill-fingerprints', { notify: false });
+			return 0;
+		}
+	}
+
 	async deleteDocument(docId: string): Promise<boolean> {
 		try {
 			await this.backend.deleteDocument(docId);

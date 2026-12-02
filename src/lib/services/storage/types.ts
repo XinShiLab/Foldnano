@@ -2,11 +2,18 @@
  * Shared types for the storage system
  */
 
+import type { DesignFingerprint } from '$lib/model/designFingerprint';
+
 export interface DocumentMetadata {
 	id: string;
 	name: string;
 	lastModified: number;
 	lastAutoSaved: number;
+	/**
+	 * Plane-view outline for the saved-documents list. Absent: not computed yet (saved before
+	 * fingerprints existed); null: the snapshot couldn't be read.
+	 */
+	fingerprint?: DesignFingerprint | null;
 }
 
 /** Why a backup was kept: on a timer while editing, or right before the copy was replaced. */
