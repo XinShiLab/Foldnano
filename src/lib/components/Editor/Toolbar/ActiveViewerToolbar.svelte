@@ -101,6 +101,8 @@
 				<View3DTools
 					bind:showVH={view3DToolbar.showVH}
 					bind:showNtModel={view3DToolbar.showNtModel}
+					bind:ntStyle={view3DToolbar.ntStyle}
+					bind:solidOtherParts={view3DToolbar.solidOtherParts}
 					bind:showCursor={view3DToolbar.showCursor}
 					bind:selectionMode={view3DToolbar.selectionMode}
 					bind:useRelaxedPositions={view3DToolbar.useRelaxedPositions}

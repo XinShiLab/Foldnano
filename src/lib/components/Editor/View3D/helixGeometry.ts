@@ -40,6 +40,7 @@ import {
 	getSegmentPhysicalRange,
 	backbonePoint as backbonePointGeom,
 	helixCenterPoint,
+	rotateVec,
 	type VirtualHelixFrame,
 } from '$lib/model/geometry3d/dnaGeometry';
 import {
@@ -49,6 +50,12 @@ import {
 	type SimulationNucleotide,
 } from '$lib/model/io/simulationNtModel';
 import { createWatercolorMaterial, softenColor } from './ntWatercolorMaterial';
+import {
+	NtCartoonBuilder,
+	cartoonBaseTone,
+	type CartoonRole,
+	type NtModelStyle,
+} from './ntCartoon';
 import { getModificationColor } from '$lib/model/modifications';
 import { LinePickIndexBuilder, type LinePickIndex } from './linePick';
 import { drawOncePerPixel, nextStencilRef } from './drawOncePerPixel';
@@ -270,6 +277,22 @@ function pointFromNt(
 	return new THREE.Vector3(position.x, position.y, position.z);
 }
 
+// A nucleotide frame vector (a1 / a3), rotated with its segment's block transform.
+function directionFromNt(
+	nt: SimulationNucleotide,
+	v: { x: number; y: number; z: number },
+	segPositionOverrides?: Map<string, BlockTransformOverride>
+): THREE.Vector3 {
+	const override = segPositionOverrides?.get(nt.segmentId);
+	const d = override ? rotateVec(override.quaternion, v) : v;
+	return new THREE.Vector3(d.x, d.y, d.z);
+}
+
+function cartoonRole(dim: boolean, mirror: boolean): CartoonRole {
+	if (mirror) return 'mirror';
+	return dim ? 'context' : 'solid';
+}
+
 // Smooth translucent backbone tube through a run's backbone points — the
 // watercolor sugar-phosphate strand of the DNA double helix.
 function addBackboneTube(
@@ -321,7 +344,8 @@ function addNtModelGeometry(
 	highlight: OligoHighlight,
 	filterSegments: Set<OligoSegment> | null,
 	focusedSegments: Set<OligoSegment> | null,
-	segPositionOverrides?: Map<string, BlockTransformOverride>
+	segPositionOverrides: Map<string, BlockTransformOverride> | undefined,
+	cartoon: NtCartoonBuilder | null
 ): Map<string, THREE.Vector3> {
 	const endpointPositions = new Map<string, THREE.Vector3>();
 	const anyHighlightActive = anyOligoHighlight(highlight.flags);
@@ -378,7 +402,10 @@ function addNtModelGeometry(
 			pointFromNt(currentRun[currentRun.length - 1], segPositionOverrides)
 		);
 
-		if (currentRun.length >= 2) {
+		if (currentRun.length >= 2 && cartoon) {
+			const points = currentRun.map((nt) => pointFromNt(nt, segPositionOverrides));
+			cartoon.addRun(points, visual.color, cartoonRole(visual.dim, visual.mirror));
+		} else if (currentRun.length >= 2) {
 			const points = currentRun.map((nt) => pointFromNt(nt, segPositionOverrides));
 			addBackboneTube(
 				group,
@@ -411,6 +438,10 @@ function addNtModelGeometry(
 		else pairGroups.set(nt.pairKey, [nt]);
 	}
 	const rungBuckets = new Map<string, { color: THREE.Color; dim: boolean; positions: number[] }>();
+	if (cartoon) {
+		addCartoonBases(cartoon, pairGroups, segmentVisuals, segPositionOverrides);
+		return endpointPositions;
+	}
 	for (const pair of pairGroups.values()) {
 		if (pair.length !== 2) continue; // unpaired overhangs/loops get no rung
 		const [a, b] = pair;
@@ -449,6 +480,34 @@ function addNtModelGeometry(
 	}
 
 	return endpointPositions;
+}
+
+// Cartoon style: one slab per base, meeting its partner at the pair midpoint;
+// unpaired bases (overhangs, loops) get a short slab along a1.
+function addCartoonBases(
+	cartoon: NtCartoonBuilder,
+	pairGroups: Map<string, SimulationNucleotide[]>,
+	segmentVisuals: Map<string, { dim: boolean; mirror: boolean; hidden: boolean }>,
+	segPositionOverrides: Map<string, BlockTransformOverride> | undefined
+): void {
+	for (const pair of pairGroups.values()) {
+		if (pair.length > 2) continue;
+		const points = pair.map((nt) => pointFromNt(nt, segPositionOverrides));
+		const mid = pair.length === 2 ? points[0].clone().lerp(points[1], 0.5) : null;
+		pair.forEach((nt, i) => {
+			const visual = segmentVisuals.get(nt.segmentId);
+			if (!visual || visual.hidden) return;
+			const a3 = directionFromNt(nt, nt.a3, segPositionOverrides);
+			const target =
+				mid ??
+				NtCartoonBuilder.unpairedTarget(
+					points[i],
+					directionFromNt(nt, nt.a1, segPositionOverrides)
+				);
+			const tone = cartoonBaseTone(nt, pair.length === 2 ? pair[1 - i] : null);
+			cartoon.addBase(points[i], target, a3, tone, cartoonRole(visual.dim, visual.mirror));
+		});
+	}
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
@@ -492,7 +551,8 @@ export function buildScene(
 	segPositionOverrides?: Map<string, BlockTransformOverride>,
 	/** Crossover length ratio per constraint ID. When present, crossover arcs are colored by stress instead of oligo color. */
 	stressMap?: Map<string, number>,
-	hiddenRegionIds?: ReadonlySet<string>
+	hiddenRegionIds?: ReadonlySet<string>,
+	ntStyle: NtModelStyle = 'watercolor'
 ): BuildResult {
 	const group = new THREE.Group();
 	const filterSegments = excludeHiddenRegions(part, segmentFilter, hiddenRegionIds);
@@ -561,6 +621,8 @@ export function buildScene(
 	const anyHighlightActive = anyOligoHighlight(highlight.flags);
 	const anyFocusActive = (focusedSegments?.size ?? 0) > 0;
 
+	const strandCartoon = showNtModel && ntStyle === 'cartoon' ? new NtCartoonBuilder() : null;
+	const xoverCartoon = strandCartoon ? new NtCartoonBuilder() : null;
 	const ntEndpointPositions = showNtModel
 		? addNtModelGeometry(
 				group,
@@ -568,9 +630,11 @@ export function buildScene(
 				highlight,
 				filterSegments,
 				focusedSegments,
-				segPositionOverrides
+				segPositionOverrides,
+				strandCartoon
 			)
 		: null;
+	strandCartoon?.finish(group);
 
 	if (!showNtModel) {
 		// Bucket accumulator: one entry per (color, dim) pair → one LineSegments2 draw call each.
@@ -820,6 +884,8 @@ export function buildScene(
 					acc.positions.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
 					acc.colors.push(r, g, b, r, g, b);
 				}
+			} else if (xoverCartoon) {
+				xoverCartoon.addCrossover(arcPoints, oligoColor, cartoonRole(dim, oligo.isMirror));
 			} else {
 				// In NT mode unselected arcs go gray to match the dimmed backbone tubes.
 				const arcColor = showNtModel && dim && !oligo.isMirror ? NT_DIM_COLOR : oligoColor;
@@ -888,6 +954,7 @@ export function buildScene(
 		);
 	}
 
+	xoverCartoon?.finish(crossovers);
 	group.add(crossovers);
 
 	// ── Compute center for camera targeting ───────────────────────────────

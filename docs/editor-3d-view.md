@@ -69,9 +69,10 @@ All geometry in the 3D view uses physical (oxDNA v2) constants defined in
 These are the same values used by the NT model and oxDNA exporter, so the 3D
 view, the RBS, and the exported `.dat` file all share identical helix positions.
 
-When the active region is freeform, `createPlaneAxes` (`coordinateAxis.ts`) draws
-its plane's U/V/W triad at the plane origin, so the Select panel's plane-local
-position fields have something to point at.
+When the active region is freeform or wireframe (`supportsFreeformPlacement`) and
+planes are shown, `createPlaneAxes` (`coordinateAxis.ts`) draws its plane's U/V/W
+triad at the plane origin, so the Select panel's plane-local position fields have
+something to point at. It belongs to the plane, so the "Show planes" toggle hides it.
 
 Backbone phase comes from the VH frame's `radial0` (`backbonePoint`), so a
 freeform helix's roll (`docs/dna-model.md` § FreeformRegion) shows up here, in
@@ -103,6 +104,32 @@ soft amber) vs G·C (`RUNG_COLOR_GC`, soft teal). When neither partner has an
 **assigned** base (`SimulationNucleotide.baseAssigned`), the rung falls back to
 pale gray (`RUNG_COLOR_UNASSIGNED`) — so a design with no sequence shows all-gray
 rungs. Crossover arcs are softened to `NT_CROSSOVER_OPACITY` in this mode.
+
+**Cartoon style (prototype).** A second NT style, picked with the Droplet / Pen
+switch that appears next to the View toggles while the NT model is on
+(`View3DToolbarController.ntStyle`, type `NtModelStyle`), draws an outlined
+illustration instead (`ntCartoon.ts`, `NtCartoonBuilder`): opaque cel-shaded
+backbone tubes with round end caps, crossovers as tubes, and one flat slab per
+base reaching to the pair midpoint (unpaired bases: a short slab along `a1`),
+tinted per base with brighter tones (`CARTOON_BASE_TONES`, `cartoonBaseTone`): A
+amber / T orange, G teal / C sky blue, so partners stay in one warm or cool family;
+a base without its own assigned sequence takes the complement of its partner's,
+else near-white. While the cartoon style is on, a small legend of these tones
+(`BASE_LEGEND` in `View3D.svelte`) sits at the view's top-left; it is an HTML
+overlay, so PNG exports leave it out. Dimmed (focus / highlight) strands
+keep the same flat cel shading in see-through grey with a softer grey outline;
+mirror oligos stay coloured but see-through, also grey-outlined. A see-through
+fill still writes depth and its hull draws after it (`renderOrder`, transparent
+pass), so the hull's back faces inside the silhouette fail the depth test and only
+the rim line shows (`userData.keepDepth` marks these materials). Outlines are inverted hulls (a back-face copy pushed outward in the
+vertex shader), so there is no post-processing pass; their width is in world
+units, clamped to a pixel range, and each hull refreshes the shared viewport
+height uniform in the outline material's `onBeforeRender` (on the material, so
+instance copies, which clone meshes but share materials, keep it) so export
+renderers get the right width too.
+Geometry is merged per role (tubes) or instanced (slabs) to keep draw calls flat
+on large designs. Shading uses a camera-relative light, independent of the scene
+lights.
 
 ---
 
@@ -396,14 +423,24 @@ shares geometry and materials and drops VH labels):
   after each rebuild (`sceneVersion`), so edits and selection dimming show on
   every instance;
 - every other Part: one `PartGhost.svelte` per Part builds it once with
-  `buildScene(part)` in its own effect (so it rebuilds only when that Part
-  changes), makes its own materials see-through (`ghostifyGroup`), and places a
-  copy per visible instance. Instances whose Part is missing are never drawn.
+  `buildScene` in its own effect (so it rebuilds only when that Part or the view
+  settings below change), makes its own materials see-through (`ghostifyGroup`)
+  unless the View group's **Other Parts solid** toggle
+  (`View3DToolbarController.solidOtherParts`, shown only with more than one Part)
+  is on, and places a copy per visible instance. Instances whose Part is missing
+  are never drawn. It follows the NT model toggle and NT style; a Part the NT
+  model can't represent falls back to lines quietly (console warning, no toast).
+  `ghostifyGroup` also scales NT shader materials' `uOpacity` uniform (they ignore
+  `material.opacity`) and leaves depth writes on for materials marked
+  `userData.keepDepth`, so a ghosted cartoon Part keeps faint rim outlines.
+  Its helix cylinders are hidden (`visible = false`), whatever the Helix grid
+  toggle says; they stay only as double-click pick targets.
 
 Double-clicking a helix cylinder (`CYLINDERS_NAME`) calls `editOccurrence` for
-the instance it belongs to: the nearest shown cylinder of `currentGroup` and
-`assemblyRoot` wins (`traverseVisible`), so a click on the edited instance in
-front keeps it. **Fit** (`resetCameraFn`) and the view cube frame
+the instance it belongs to: the nearest cylinder of a shown group in
+`currentGroup` and `assemblyRoot` wins (`traverseVisible` over the parents; the
+cylinder group itself may be hidden, since three.js raycasting ignores
+`visible`), so a click on the edited instance in front keeps it. **Fit** (`resetCameraFn`) and the view cube frame
 `designBounds()`: the visible geometry of `currentGroup` and `assemblyRoot`
 (`traverseVisible`, so hidden instances don't count), center and distance from
 the same box, with the distance from `fitDistance` (`cameraViews.ts`), which fits
@@ -433,7 +470,8 @@ is cancelled. Another document clears them all. A kept result draws its Part's
 ghost relaxed (`keptRelaxedPoses`, only while it was shown and its freshness
 signature still matches, since no stale warning is on screen for it). The active
 Part's other instances copy `currentGroup`, so they show its relaxed layout.
-Replay, GLB export and the NT model cover only the active Part. oxDNA
+Replay and GLB export cover only the active Part; the NT model is drawn for other
+Parts too (above). oxDNA
 and mrDNA export follow one `SimulationExportScope` (`assemblyNtModel.ts`):
 `'assembly'` (every visible instance) or `'activePart'`. The Export menu offers
 **All visible instances** when `offersAssemblyExport` (more than one instance, or

@@ -94,7 +94,7 @@ New instances start at the origin. To place one, choose **Move in 3D** from its 
 In the 3D view:
 
 - The active Part is drawn as usual and can be edited there. Its other instances show the same strands and follow every edit.
-- The other Parts are drawn see-through.
+- The other Parts are drawn see-through, without their helix cylinders.
 - **Fit** and the view cube frame everything shown: the active Part and every visible instance.
 - Click an instance in the Assembly panel to edit its Part in that placement: the 3D view's planes, cursor and gizmos then sit on that instance. Its name turns bold.
 

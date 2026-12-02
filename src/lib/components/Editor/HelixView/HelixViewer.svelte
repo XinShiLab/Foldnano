@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { v4 as uuidv4 } from 'uuid';
 	import { onMount, untrack } from 'svelte';
+	import type { NtModelStyle } from '../View3D/ntCartoon';
 	import type { Stage } from 'svelte-konva';
 	import type { Part } from '../../../model/Part';
 	import type OligoSegment from '$lib/model/Oligo/OligoSegment.svelte';
@@ -68,6 +69,8 @@
 	const view3DToolbarController = $state({
 		showVH: false,
 		showNtModel: false,
+		ntStyle: 'watercolor' as NtModelStyle,
+		solidOtherParts: false,
 		showCursor: false,
 		selectionMode: false,
 		lockSelection: false,
@@ -492,6 +495,8 @@
 				{part}
 				showVH={view3DToolbarController.showVH}
 				showNtModel={view3DToolbarController.showNtModel}
+				ntStyle={view3DToolbarController.ntStyle}
+				solidOtherParts={view3DToolbarController.solidOtherParts}
 				onNtModelError={() => (view3DToolbarController.showNtModel = false)}
 				showCursor={view3DToolbarController.showCursor}
 				{csCursorIdx}

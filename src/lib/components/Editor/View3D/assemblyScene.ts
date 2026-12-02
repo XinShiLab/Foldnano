@@ -46,7 +46,11 @@ export function ghostifyGroup(group: THREE.Object3D, opacity = GHOST_OPACITY): v
 			seen.add(m);
 			m.transparent = true;
 			m.opacity = (m.opacity ?? 1) * opacity;
-			m.depthWrite = false;
+			// NT-model shader materials ignore `opacity` and read their own uniform.
+			const uOpacity = (m as THREE.ShaderMaterial).uniforms?.uOpacity;
+			if (uOpacity) uOpacity.value *= opacity;
+			// Cartoon fills and outlines need depth so the hull shows only as a rim line.
+			m.depthWrite = Boolean(m.userData.keepDepth);
 			m.needsUpdate = true;
 		}
 	});

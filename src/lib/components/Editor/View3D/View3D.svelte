@@ -105,6 +105,7 @@
 	} from '$lib/components/Editor/context/EditorViewContext.svelte';
 	import { exportBaseName } from '$lib/model/io/designFileName';
 	import { disposeGroup } from './threeUtils';
+	import { CARTOON_BASE_TONES, type NtModelStyle } from './ntCartoon';
 	import {
 		downloadScreenshot,
 		exportGlb,
@@ -162,6 +163,9 @@
 		part: Part;
 		showVH?: boolean;
 		showNtModel?: boolean;
+		ntStyle?: NtModelStyle;
+		/** Draw the assembly's other Parts solid instead of see-through. */
+		solidOtherParts?: boolean;
 		showCursor?: boolean;
 		csCursorIdx?: number;
 		highlightContext?: Record<CanHighlight, boolean>;
@@ -204,6 +208,8 @@
 		part,
 		showVH = true,
 		showNtModel = false,
+		ntStyle = 'watercolor',
+		solidOtherParts = false,
 		showCursor = false,
 		csCursorIdx = 0,
 		highlightContext = NO_OLIGO_HIGHLIGHT.flags,
@@ -323,6 +329,17 @@
 
 	const editorViewContext = getEditorViewContext();
 	const doc = $derived(editorViewContext.currentDoc);
+	// Cartoon NT style legend: partners side by side, as the slab tones pair up.
+	const BASE_LEGEND = [
+		['A', 'T'],
+		['G', 'C'],
+	].map((pair) =>
+		pair.map((base) => ({
+			base,
+			color: `#${CARTOON_BASE_TONES[base as 'A' | 'T' | 'G' | 'C'].getHexString()}`,
+		}))
+	);
+	const UNASSIGNED_BASE_COLOR = `#${CARTOON_BASE_TONES.unassigned.getHexString()}`;
 	const ghostParts = $derived(
 		doc.parts
 			.filter((p) => p.id !== part.id)
@@ -1028,13 +1045,14 @@
 	}
 
 	/** Double-clicking another instance (a ghost Part or a copy of this one) edits it there. */
-	// The nearest shown helix wins, the edited instance's included: double-clicking it keeps it.
+	// The nearest helix of a shown instance wins, the edited one's included: double-clicking it
+	// keeps it. Hidden cylinders count (other Parts never draw theirs); raycasting ignores `visible`.
 	function handleDoubleClick(): void {
 		if (!assemblyRoot?.visible || !_activeCamera) return;
 		const cylinders: THREE.Object3D[] = [];
 		for (const root of [currentGroup, assemblyRoot]) {
 			root?.traverseVisible((o) => {
-				if (o.name === CYLINDERS_NAME) cylinders.push(o);
+				for (const child of o.children) if (child.name === CYLINDERS_NAME) cylinders.push(child);
 			});
 		}
 		_raycaster.setFromCamera(_mouse, _activeCamera);
@@ -1129,7 +1147,8 @@
 	$effect(() => {
 		if (!threeRenderer || !planeAxes) return;
 		const region = editorViewContext.activeRegion;
-		const plane = region?.supportsFreeformPlacement ? editorViewContext.activePlane : null;
+		const plane =
+			showPlanes && region?.supportsFreeformPlacement ? editorViewContext.activePlane : null;
 		planeAxes.setPlane(
 			plane ? { origin: plane.origin, u: plane.u, v: plane.v, normal: plane.normal } : null
 		);
@@ -1344,6 +1363,7 @@
 		void part.oligos.size;
 		void part.virtualHelices.length;
 		void showNtModel;
+		void ntStyle;
 		void highlightContext.scaffold;
 		void highlightContext.circular_strand;
 		void highlightContext.modification_site;
@@ -1382,7 +1402,8 @@
 				focusedSegments,
 				simOverridesArg,
 				stressArg,
-				hiddenRegionIds
+				hiddenRegionIds,
+				ntStyle
 			);
 		} catch (err) {
 			// The NT-model builder throws on designs it can't represent (e.g. a deletion
@@ -2086,6 +2107,9 @@
 				part={ghost.part}
 				occurrences={ghost.occurrences}
 				relaxed={ghost.relaxed}
+				ghost={!solidOtherParts}
+				{showNtModel}
+				{ntStyle}
 				onChange={() => _markDirty?.()}
 			/>
 		{/each}
@@ -2127,6 +2151,30 @@
 				title="Stop moving (Esc)"
 				onclick={() => editorViewContext.stopMovingOccurrence()}>Done</Button
 			>
+		</div>
+	{/if}
+	{#if showNtModel && ntStyle === 'cartoon'}
+		<div
+			class="pointer-events-none absolute top-2 left-2 flex items-center gap-2 rounded-md bg-background/80 px-1.5 py-1 select-none"
+			aria-label="Base colours: A amber, T orange, G teal, C sky blue; near-white has no sequence"
+		>
+			{#each BASE_LEGEND as pair (pair[0].base)}
+				<div class="flex gap-0.5">
+					{#each pair as { base, color } (base)}
+						<span
+							class="flex size-4 items-center justify-center rounded-sm text-[10px] leading-none font-semibold text-black/70"
+							style:background-color={color}>{base}</span
+						>
+					{/each}
+				</div>
+			{/each}
+			<div class="flex items-center gap-1 text-[10px] leading-none text-muted-foreground">
+				<span
+					class="size-4 rounded-sm border border-border"
+					style:background-color={UNASSIGNED_BASE_COLOR}
+				></span>
+				no sequence
+			</div>
 		</div>
 	{/if}
 	{#if selectBox}

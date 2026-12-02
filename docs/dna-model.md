@@ -567,6 +567,9 @@ Slots still hold:
 `OligoSegment.seqVersion` bumps on every slot write (a base change, a slot added or
 removed, the slot array replaced). Views that only need to know "this segment's
 sequence changed" read it instead of subscribing to every slot. It is not persisted.
+A `Slot` bumps the `seqVersion` of the segment it was built with (`Slot.segment` is
+fixed), so slots handed to another segment (e.g. by `breakSegmentAt`) must be rebuilt
+for that segment. Otherwise the new segment never redraws its sequence.
 
 Crossovers still connect `ThreePrimeEnd` to `FivePrimeEnd`.
 
