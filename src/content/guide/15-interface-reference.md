@@ -210,7 +210,7 @@ On the right, *press ? for help* is a reminder of the workspace help (shortcuts 
 | **Replay oxDNA** | Switches the tool panel to **oxDNA Replay**, which plays back a trajectory simulated from this design's oxDNA export (see [Simulation And Export](/docs/guide/simulation-export#replaying-an-oxdna-trajectory)) |
 | **Mesh** | Wireframe regions only: switches the tool panel to **Reference Mesh** (see [Wireframe Designs](/docs/guide/wireframe#manage-the-mesh)) |
 | **Mode** | **Pan**, **Select**, **Draw**. In the 3D view, **Select** lets a click on a strand, crossover or oligo select it in the strand viewer, which scrolls to it, and Shift-drag adds everything in a box; dragging still rotates. See [Select in 3D](/docs/guide/views#select-in-3d) |
-| **View** toggles | **Helix grid** (`g`), **NT model** (`e`), **Cross-section cursor** (`c`, unavailable while the NT model is shown), **Coordinate axis**, **Base planes** (`f`), **Other Parts solid** (assemblies only; other Parts are see-through otherwise) |
+| **View** toggles | **Helix grid** (`g`), **NT model** (`e`), **Cross-section cursor** (`c`, unavailable while the NT model is shown), **Coordinate axis**, **Base planes** (`f`), **Overlaps** (marks where regions or instances run into each other; click the summary at the bottom of the view for the **Overlaps** panel, see [Checking Overlaps in 3D](/docs/guide/views#checking-overlaps-in-3d)), **Other Parts solid** (assemblies only; other Parts are see-through otherwise) |
 | **Selection: show only selected strands** | Limits the 3D view to the strands selected in the strand viewer |
 | **Lock current selection** | Freezes that filter on the current selection, so you can keep selecting in the strand viewer without changing the 3D view |
 | **Relax** / **Re-relax** / **Stop** | Runs, re-runs (after topology changes), or stops the rigid-body simulation (RBS) that relaxes the design |
@@ -231,7 +231,7 @@ The **view cube** in the top-right corner of the 3D view (not on the toolbar) tu
 
 ## Tool Panel
 
-A floating panel on the right shows the options of the current tool or view. Its heading names it: **Selection Tool**, **Paint Tool**, **Modification Tool**, **Sequence Tool**, **Skip Tool**, **Insert Tool**, **New Region**, **Circular Scaffold Map**, **Sticky Ends**, **3D View Inspector**, **3D Overlays**, **oxDNA Replay**, or **Reference Mesh**.
+A floating panel on the right shows the options of the current tool or view. Its heading names it: **Selection Tool**, **Paint Tool**, **Modification Tool**, **Sequence Tool**, **Skip Tool**, **Insert Tool**, **New Region**, **Circular Scaffold Map**, **Sticky Ends**, **3D View Inspector**, **3D Overlays**, **Overlaps**, **oxDNA Replay**, or **Reference Mesh**.
 
 - **Drag** the heading to move the panel between the top and bottom of the window, or **double-click** it to flip position.
 - The **›** button collapses it to a small tab; **‹** expands it again.

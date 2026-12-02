@@ -249,6 +249,10 @@ EditorViewContext
 The scaffold indicator inside each `HelixCircle` uses the same
 cross-section-cursor-driven twist phase as the strand and 3D views.
 
+`HelixViewer` also hosts the 3D view and decides its focus set (`view3DFocusedSegments`): the
+selected segments, or, while helix overlaps are shown with the lens on, the segments inside an
+overlap (`editorViewContext.overlaps.lensSegments`, see `docs/helix-overlaps.md`).
+
 ---
 
 ## Relationship To The 3D Plane Model

@@ -490,6 +490,14 @@ scene outside `partFrame`: colour sleeves over matched stretches on every visibl
 in `View3D` rebuilds it from `editorViewContext.stickyEnds.shown` (ignored matches left out), the hovered key, the
 instances and the `sticky_end_matches` highlight; it doesn't touch the scene rebuild.
 
+## Helix overlaps
+
+`overlapOverlay.ts` draws where helices of different regions or instances overlap, in lab space
+outside `partFrame`, from `editorViewContext.overlaps.report` (an effect beside the sticky-end one;
+it doesn't touch the scene rebuild). The lens reuses `focusedSegments`; the bottom-centre badge and
+`frameBoundsFn` (camera onto a lab box, keeping its direction) serve the Overlaps panel. oxDNA and
+mrDNA export ask first when duplexes clash (`overlapsAllowExport`). See `docs/helix-overlaps.md`.
+
 ## Hiding regions
 
 `View3DPanel` lists the part's regions with an eye toggle backed by `hidden3DRegionIds` on `EditorViewContext`: view

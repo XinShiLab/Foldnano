@@ -22,12 +22,13 @@ on `vh.id` where a Part exists, like the spatial index, so display reordering ne
 
 ## Layers
 
-| Layer          | Input                       | Where                                                     |
-| -------------- | --------------------------- | --------------------------------------------------------- |
-| Shape          | parsed JSON, before a Part  | `shape/cadnanoJsonShape.ts`, `shape/foldnanoJsonShape.ts` |
-| Integrity      | a Part / region             | `integrity.ts`                                            |
-| Target profile | a Part / region, per format | `simulation.ts`, `cadnano.ts`                             |
-| Links          | a linked Part + its status  | `links.ts`                                                |
+| Layer          | Input                        | Where                                                     |
+| -------------- | ---------------------------- | --------------------------------------------------------- |
+| Shape          | parsed JSON, before a Part   | `shape/cadnanoJsonShape.ts`, `shape/foldnanoJsonShape.ts` |
+| Integrity      | a Part / region              | `integrity.ts`                                            |
+| Target profile | a Part / region, per format  | `simulation.ts`, `cadnano.ts`                             |
+| Links          | a linked Part + its status   | `links.ts`                                                |
+| Placement      | the document as placed in 3D | `overlaps.ts`                                             |
 
 **Shape** checks fail fast: they throw `DesignCheckError` (carrying the issue) on the first error,
 because later shape checks index into structures the earlier ones verified. Non-fatal repairs come
@@ -91,6 +92,13 @@ contexts from before it keep working). Unpaired matches are never an issue. See
 It also includes the region's integrity issues that matter to cadnano (`helix-cell-parity`,
 `negative-cell`, `shared-cell`, and `asymmetric-skip-insert`, because cadnano's `loop`/`skip` are
 per base, not per strand). `skip-insert-on-crossover` is left out: cadnano allows it.
+
+**Placement** (`checkHelixOverlaps(doc, scene)`, `overlaps.ts`) warns `helix-overlap` once per
+pair of regions or instances whose duplexes take up the same space as placed in 3D (ssDNA
+overlaps are never an issue). Only oxDNA / mrDNA export runs it, with
+`simulationOverlapScene` matching what the export places, and asks through `designCheckPrompt`;
+it is skipped for a relaxed RBS layout. It stays out of `collectDesignIssues`, which runs on every
+edit. See `docs/helix-overlaps.md`.
 
 ## Repairs and refusals on cadnano import
 

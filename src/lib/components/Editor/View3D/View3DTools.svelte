@@ -19,6 +19,7 @@
 		CirclePile,
 		Pyramid,
 		Shapes,
+		SquaresIntersect,
 		Film,
 		ChartBar,
 		Droplet,
@@ -142,6 +143,7 @@
 		...(showCoordinateAxis ? ['showCoordinateAxis'] : []),
 		...(showPlanes ? ['showPlanes'] : []),
 		...(solidOtherParts ? ['solidOtherParts'] : []),
+		...(editorCtx.showOverlaps ? ['showOverlaps'] : []),
 	]);
 
 	let selectionToggleValue = $derived<string[]>(selectionMode ? ['selectionMode'] : []);
@@ -174,6 +176,9 @@
 		showCoordinateAxis = value.includes('showCoordinateAxis');
 		showPlanes = value.includes('showPlanes');
 		solidOtherParts = value.includes('solidOtherParts');
+		editorCtx.showOverlaps = value.includes('showOverlaps');
+		// The list has nothing to show without the marks; the 3D summary opens it again.
+		if (!editorCtx.showOverlaps && toolPanelMode === 'overlaps') toolPanelMode = 'inspector';
 	}
 
 	function onSelectionValueChange(value: string[]) {
@@ -343,6 +348,17 @@
 					})}
 				>
 					<Layers />
+				</ToggleGroup.Item>
+				<ToggleGroup.Item
+					value="showOverlaps"
+					title={editorCtx.showOverlaps ? 'Hide overlaps' : 'Show overlaps'}
+					{@attach help({
+						title: 'Overlaps',
+						text: 'Mark where regions or instances run into each other as placed in 3D: red where duplexes clash. Click the summary at the bottom of the view for the list.',
+						doc: 'views',
+					})}
+				>
+					<SquaresIntersect />
 				</ToggleGroup.Item>
 				{#if editorCtx.currentDoc.parts.length > 1}
 					<ToggleGroup.Item
