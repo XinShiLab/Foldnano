@@ -215,4 +215,47 @@ describe('3D strand selection emphasis', () => {
 			expect(rungSegments).toBe(7);
 		});
 	});
+
+	it('renders the cartoon NT style as merged outlined tubes and one slab per base', () => {
+		const part = makeHoneycombPart('nt-cartoon');
+		const vh = addLatticeVh(part, 0, 0);
+		const oligo = part.createOligo(vh, 0, 5, '#ff0000');
+		part.createOligo(vh, 5, 0, '#00ff00');
+		// A focus dims the complement into the see-through context style.
+		const focused = new Set(oligo.segments);
+
+		withMockCanvas(() => {
+			const { group } = buildScene(
+				part,
+				true,
+				undefined,
+				null,
+				focused,
+				undefined,
+				undefined,
+				undefined,
+				'cartoon'
+			);
+			const kinds = group.children.map((child) => child.userData.kind);
+			expect(kinds).not.toContain('nt-model-backbone-tube');
+			// Each role merges into one mesh, and every piece, see-through or not, is outlined.
+			expect(kinds.filter((k) => k === 'nt-cartoon-backbone')).toHaveLength(1);
+			expect(kinds).toContain('nt-cartoon-backbone-outline');
+			expect(kinds).toContain('nt-cartoon-backbone-context');
+			expect(kinds).toContain('nt-cartoon-backbone-context-outline');
+			expect(kinds).toContain('nt-cartoon-bases-context-outline');
+
+			const slabs = group.children.filter(
+				(child): child is THREE.InstancedMesh =>
+					child instanceof THREE.InstancedMesh && child.userData.kind === 'nt-cartoon-bases'
+			);
+			const contextSlabs = group.children.filter(
+				(child): child is THREE.InstancedMesh =>
+					child instanceof THREE.InstancedMesh && child.userData.kind === 'nt-cartoon-bases-context'
+			);
+			// 6 bp: one slab per base, split between the focused and the dimmed strand.
+			expect(slabs[0].count).toBe(6);
+			expect(contextSlabs[0].count).toBe(6);
+		});
+	});
 });

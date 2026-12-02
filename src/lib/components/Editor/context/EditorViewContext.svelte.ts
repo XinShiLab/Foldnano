@@ -26,6 +26,7 @@ import {
 	type OligoLengthLimits,
 } from './oligoHighlight';
 import type { Part } from '$lib/model/Part';
+import type { NtModelStyle } from '../View3D/ntCartoon';
 import type { Occurrence } from '$lib/model/Assembly';
 import type { DuplicateCheck } from '$lib/model/Part/Part.svelte';
 import {
@@ -155,6 +156,8 @@ export type View3DToolPanelMode = 'inspector' | 'overlays' | 'mesh' | 'replay';
 export interface View3DToolbarController {
 	showVH: boolean;
 	showNtModel: boolean;
+	ntStyle: NtModelStyle;
+	solidOtherParts: boolean;
 	showCursor: boolean;
 	selectionMode: boolean;
 	lockSelection: boolean;

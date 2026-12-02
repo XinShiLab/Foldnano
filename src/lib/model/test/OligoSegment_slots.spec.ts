@@ -313,6 +313,22 @@ describe('OligoSegment Slot System', () => {
 			// Second segment should have insertion at 7
 			expect(newSegment?.slotSeq(7).length).toBe(3);
 		});
+
+		it('re-owns moved slots so a later fill bumps the new segment seqVersion', () => {
+			const oligo = testPart.createOligo(vh, 0, 10, '#ff0000');
+			const segment = oligo.segments.values().next().value!;
+			oligo.fillSequence('ACGTACGTACG');
+
+			const newSegment = segment.breakSegmentAt(5)!;
+			expect(newSegment.slots.every((s) => s.segment === newSegment)).toBe(true);
+			expect(newSegment.sequence).toBe('GTACG');
+
+			const before = newSegment.seqVersion;
+			const oldBefore = segment.seqVersion;
+			newSegment.fillSequence('TTTTT');
+			expect(newSegment.seqVersion).toBeGreaterThan(before);
+			expect(segment.seqVersion).toBe(oldBefore);
+		});
 	});
 
 	describe('Index mapping', () => {
