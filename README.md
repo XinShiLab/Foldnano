@@ -46,6 +46,18 @@ Foldnano is maintained by Prof. Xin Shi at the Department of Chemistry, KU Leuve
 local development environment. [docs/development-history.md](docs/development-history.md) summarises how the project developed
 before this repository's history begins.
 
+## Funding
+
+<p>
+  <img src=".github/readme/funder-erc-eu.webp" alt="Funded by the European Union. European Research Council, established by the European Commission" height="90">
+  &nbsp;&nbsp;
+  <img src=".github/readme/funder-ku-leuven.webp" alt="KU Leuven" height="50">
+</p>
+
+This work is supported by the European Research Council (ERC) under the European Union’s Horizon
+Europe research and innovation programme (Grant Agreement No. 101164972, project acronym
+MembraneMachines), and the KU Leuven C1 project (3E240488).
+
 ## License
 
 - **Code** is released under the [MIT License](LICENSE).
