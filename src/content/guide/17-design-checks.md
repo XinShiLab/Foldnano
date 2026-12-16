@@ -87,6 +87,7 @@ What oxDNA and mrDNA export (and the 3D view's NT mode) refuse. Turn on **Simula
 | --- | --- | --- |
 | Any **Editor rules** error about skips or inserts | Error | As above. |
 | A skip or insert on a base where only one strand exists | Error | Single-stranded DNA simulates fine, but not as a one-sided skip or insert. Draw the bases as ordinary strand bases (or shorten the strand instead of skipping), or remove the skip or insert. |
+| Duplexes of two regions, or of two instances, take up the same space as placed in 3D | Warning | Only asked when you export. A simulation pushes overlapping duplexes apart in its first steps, which can tear the structure. Open [Overlaps](/docs/guide/views#checking-overlaps-in-3d) in the 3D view to see where, and move the regions or instances apart. Not checked when you export a relaxed RBS layout, and overlaps involving only single-stranded DNA are never reported here. |
 
 ## Cadnano Export
 

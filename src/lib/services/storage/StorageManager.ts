@@ -152,6 +152,18 @@ export class StorageManager {
 		}
 	}
 
+	/** Fills missing saved-document fingerprints in the primary provider; returns how many. */
+	async fillMissingFingerprints(): Promise<number> {
+		const provider = this.providers.get(this.primaryProvider);
+		if (!provider?.fillMissingFingerprints) return 0;
+		try {
+			return await provider.fillMissingFingerprints();
+		} catch (e) {
+			reportError(e, 'storage:fill-fingerprints', { notify: false });
+			return 0;
+		}
+	}
+
 	/**
 	 * Load document from primary provider
 	 */

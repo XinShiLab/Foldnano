@@ -131,4 +131,20 @@ describe('instance copies', () => {
 		expect(material.transparent).toBe(true);
 		expect(material.opacity).toBe(0.5);
 	});
+
+	it('ghosts NT shader materials through their opacity uniform, keeping depth when asked', () => {
+		const group = new THREE.Group();
+		const shader = new THREE.ShaderMaterial({ uniforms: { uOpacity: { value: 1 } } });
+		shader.userData.keepDepth = true;
+		const plain = new THREE.MeshBasicMaterial();
+		group.add(
+			new THREE.Mesh(new THREE.BufferGeometry(), shader),
+			new THREE.Mesh(new THREE.BufferGeometry(), plain)
+		);
+		ghostifyGroup(group, 0.3);
+		expect(shader.uniforms.uOpacity.value).toBeCloseTo(0.3);
+		expect(shader.transparent).toBe(true);
+		expect(shader.depthWrite).toBe(true);
+		expect(plain.depthWrite).toBe(false);
+	});
 });

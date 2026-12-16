@@ -312,11 +312,12 @@ export default class OligoSegment {
 		const keepSlots = this.slots.filter((s) =>
 			this.inStrandIndex === 0 ? s.bpIndex <= index : s.bpIndex >= index
 		);
-		const moveSlots = this.slots.filter((s) =>
-			this.inStrandIndex === 0 ? s.bpIndex > index : s.bpIndex < index
-		);
+		// Re-own moved slots: a slot bumps its owner's seqVersion, which drives the strand-view redraw.
+		const moveSlots = this.slots
+			.filter((s) => (this.inStrandIndex === 0 ? s.bpIndex > index : s.bpIndex < index))
+			.map((s) => new Slot(newSegment, s.bpIndex, s.seq));
 		this.slots = keepSlots;
-		(newSegment as OligoSegment).slots = moveSlots; // internal assignment
+		newSegment.slots = moveSlots;
 
 		return newSegment;
 	}

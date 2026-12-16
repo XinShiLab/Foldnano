@@ -11,6 +11,8 @@ covers:
   - src/lib/components/Editor/context/SameDesignGate.svelte.ts
   - src/lib/components/Editor/SameDesignDialog.svelte
   - src/lib/model/documentRepair.ts
+  - src/lib/model/designFingerprint.ts
+  - src/lib/components/DesignFingerprintGlyph.svelte
 ---
 
 # Storage Architecture
@@ -112,6 +114,25 @@ db.version(FOLDNANO_INDEXED_DB_VERSION /* 8 */).stores({
 
 `documents` is a lightweight index/listing record. `documentSnapshots` holds the full plain snapshot object. Saving a document atomically writes both in a single Dexie transaction.
 
+### Design fingerprints
+
+Each `documents` row carries a `fingerprint` (`computeDesignFingerprint()` in
+`src/lib/model/designFingerprint.ts`) so `/toc` can draw a design's plane-view outline
+(`DesignFingerprintGlyph`) without loading its snapshot. It is a few hundred bytes to a few KB:
+per plane, helix positions in plane-local nm (dots for helices seen end-on, lines for helices
+lying across the plane), capped in views and helices per view. It is read straight from the
+snapshot JSON, not through `fromJSON`, so it costs nothing measurable on autosave and works on
+designs that can't be opened.
+
+- `saveDocument` recomputes it on every write, so it never goes stale; `put` replaces the whole
+  record, and `rekeyDocument` carries it along.
+- Rows saved before fingerprints existed have none (`undefined`). `/toc` calls
+  `StorageManager.fillMissingFingerprints()` after the first list load; it migrates each snapshot
+  and writes only the derived field, inside a transaction that checks `lastModified` is unchanged,
+  so it never races a save from the owning tab. An unreadable snapshot gets `null` and isn't
+  retried. This is why the field needs no Dexie version bump (it isn't indexed).
+- It is not part of the design: Download All, GitHub commits and exports leave it out.
+
 ### `GitHubMetadataStore`
 
 A singleton in-memory cache backed by IndexedDB. It stores:
@@ -184,7 +205,7 @@ Relevant responsibilities:
 
 | Table               | Key     | Contents                                                                      |
 | ------------------- | ------- | ----------------------------------------------------------------------------- |
-| `documents`         | `id`    | Listing metadata: name, timestamps, githubPath                                |
+| `documents`         | `id`    | Listing metadata: name, timestamps, githubPath, fingerprint                   |
 | `documentSnapshots` | `docId` | Full plain snapshot object (from `toJSON()`)                                  |
 | `documentContexts`  | `docId` | Serialized editor/view context object                                         |
 | `localBackups`      | `id`    | Backup timeline: earlier snapshots with a reason, indexed `[docId+createdAt]` |
@@ -579,6 +600,7 @@ which is fine at typical library sizes.
 - **Validate remote JSON before persisting it.** Any path that writes fetched JSON into the working copy must run `migrateDocumentJson()` first, or a file from a newer app can replace the user's local copy before `fromJSON` refuses it.
 - **Don't call `repairDocumentJson()` inside `FoldnanoDocument.fromJSON()`.** `doc.restore`, undo snapshots and `verifyHistoryEntry` all load through `fromJSON`; repairing there would hide the next history bug instead of failing its round-trip check. Repair only at the entry points listed in § Repair on load.
 - **Document snapshots are plain objects.** Don't pre-stringify them on the working-copy path. Stringification is reserved for GitHub commits and exports.
+- **Don't derive `/toc` previews from a full snapshot load or `fromJSON`.** Add what the list needs to the fingerprint (computed in `saveDocument`) so the list stays one read of `documents`.
 - **Don't add a new IndexedDB table without bumping the Dexie version.** Schema changes require a `db.version(N).stores({...})` step plus, if needed, a migration entry in the `migrations` table.
 
 ## Relationship To Other Docs

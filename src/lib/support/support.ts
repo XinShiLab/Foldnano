@@ -4,6 +4,12 @@ export const CITATION_URL = `${REPO_URL}/blob/main/CITATION.cff`;
 // The "Add your lab" Microsoft Forms registration form (KU Leuven account).
 export const REGISTER_LAB_URL = 'https://forms.cloud.microsoft/e/n7f7SmJrF6';
 
+// Wording agreed with the grants; keep it verbatim, and in step with README.md § Funding.
+export const FUNDING_STATEMENT =
+	'This work is supported by the European Research Council (ERC) under the European Union’s ' +
+	'Horizon Europe research and innovation programme (Grant Agreement No. 101164972, project ' +
+	'acronym MembraneMachines), and the KU Leuven C1 project (3E240488).';
+
 export interface UsingInstitution {
 	readonly name: string;
 	readonly countryOrRegion: string;

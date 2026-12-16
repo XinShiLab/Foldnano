@@ -1,4 +1,5 @@
 import { collectDesignIssues, type DesignCheckSelection } from '$lib/model/checks/collect';
+import type { Vec3 } from '$lib/model/geometry3d/dnaGeometry';
 import type { DesignIssue } from '$lib/model/checks/designIssue';
 import { designCheckPrompt } from '../designCheckPrompt.svelte';
 import { checkPartIntegrity } from '$lib/model/checks/integrity';
@@ -26,6 +27,7 @@ import {
 	type OligoLengthLimits,
 } from './oligoHighlight';
 import type { Part } from '$lib/model/Part';
+import type { NtModelStyle } from '../View3D/ntCartoon';
 import type { Occurrence } from '$lib/model/Assembly';
 import type { DuplicateCheck } from '$lib/model/Part/Part.svelte';
 import {
@@ -58,6 +60,7 @@ import {
 	type StickyLinkMode,
 } from '$lib/model/stickyEnds/stickyEnds';
 import { StickyEndMatcher } from '$lib/services/stickyEnds/StickyEndMatcher.svelte';
+import { OverlapChecker } from '$lib/services/overlaps/OverlapChecker.svelte';
 import FoldnanoDocument from '$lib/model/document.svelte';
 import { CadnanoJSON } from '$lib/model/io/cadnanoJSON';
 import type {
@@ -150,11 +153,13 @@ export interface View3DToolbarDiagnostics {
 	constraintCount: number;
 }
 
-export type View3DToolPanelMode = 'inspector' | 'overlays' | 'mesh' | 'replay';
+export type View3DToolPanelMode = 'inspector' | 'overlays' | 'mesh' | 'replay' | 'overlaps';
 
 export interface View3DToolbarController {
 	showVH: boolean;
 	showNtModel: boolean;
+	ntStyle: NtModelStyle;
+	solidOtherParts: boolean;
 	showCursor: boolean;
 	selectionMode: boolean;
 	lockSelection: boolean;
@@ -195,6 +200,8 @@ export interface View3DToolbarController {
 	onDuplicateOverlay?: (id: string) => void;
 	onClearOverlay?: (id: string) => void;
 	onFrameOverlay?: (id: string) => void;
+	/** Moves the 3D camera onto a lab-space box, keeping its viewing direction. */
+	onFrameBounds?: (min: Vec3, max: Vec3) => void;
 	onToggleOverlayPlacement?: (id: string) => void;
 	onResetOverlayPlacement?: (id: string) => void;
 	onToggleOverlayGhost?: (id: string) => void;
@@ -411,6 +418,19 @@ export class EditorViewContext {
 				this.strandViewContext.highlightContext.sticky_end_matches || this.showStickyEndsPanel,
 			minLength: this.strandViewContext.stickyEndMinLength,
 		})
+	);
+	/** Show where helices overlap in 3D (markers, the Overlaps panel's list, the badge). */
+	showOverlaps: boolean = $state(false);
+	/** While overlaps show, dim every strand of the active Part that isn't in one. */
+	overlapLens: boolean = $state(true);
+	/** Draw duplex clashes as solid cylinders shaded where they run into each other. */
+	overlapShading: boolean = $state(true);
+	/** Also mark overlaps involving ssDNA in 3D (always listed in the panel). */
+	overlapShowSoft: boolean = $state(false);
+	/** Helix overlaps of the open design as placed in 3D, computed while they are shown. */
+	readonly overlaps = new OverlapChecker(
+		() => this.currentDoc,
+		() => ({ enabled: this.show3D && this.showOverlaps })
 	);
 	showSidePanel: boolean = $state(false);
 	sidePanelTab: SidePanelId = $state('GITHUB');

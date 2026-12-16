@@ -19,9 +19,14 @@
 		CirclePile,
 		Pyramid,
 		Shapes,
+		SquaresIntersect,
 		Film,
 		ChartBar,
+		Droplet,
+		PenTool,
+		Boxes,
 	} from '@lucide/svelte/icons';
+	import type { NtModelStyle } from './ntCartoon';
 	import type { GizmoMode } from './transformGizmo';
 	import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js';
 	import * as ButtonGroup from '$lib/components/ui/button-group/index.js';
@@ -70,6 +75,8 @@
 	interface Props {
 		showVH: boolean;
 		showNtModel: boolean;
+		ntStyle: NtModelStyle;
+		solidOtherParts: boolean;
 		showCursor: boolean;
 		selectionMode: boolean;
 		lockSelection: boolean;
@@ -99,6 +106,8 @@
 	let {
 		showVH = $bindable(),
 		showNtModel = $bindable(),
+		ntStyle = $bindable(),
+		solidOtherParts = $bindable(),
 		showCursor = $bindable(),
 		selectionMode = $bindable(),
 		useRelaxedPositions = $bindable(),
@@ -133,6 +142,8 @@
 		...(showCursor ? ['showCursor'] : []),
 		...(showCoordinateAxis ? ['showCoordinateAxis'] : []),
 		...(showPlanes ? ['showPlanes'] : []),
+		...(solidOtherParts ? ['solidOtherParts'] : []),
+		...(editorCtx.showOverlaps ? ['showOverlaps'] : []),
 	]);
 
 	let selectionToggleValue = $derived<string[]>(selectionMode ? ['selectionMode'] : []);
@@ -164,6 +175,10 @@
 		showCursor = showNtModel ? false : value.includes('showCursor');
 		showCoordinateAxis = value.includes('showCoordinateAxis');
 		showPlanes = value.includes('showPlanes');
+		solidOtherParts = value.includes('solidOtherParts');
+		editorCtx.showOverlaps = value.includes('showOverlaps');
+		// The list has nothing to show without the marks; the 3D summary opens it again.
+		if (!editorCtx.showOverlaps && toolPanelMode === 'overlaps') toolPanelMode = 'inspector';
 	}
 
 	function onSelectionValueChange(value: string[]) {
@@ -334,7 +349,47 @@
 				>
 					<Layers />
 				</ToggleGroup.Item>
+				<ToggleGroup.Item
+					value="showOverlaps"
+					title={editorCtx.showOverlaps ? 'Hide overlaps' : 'Show overlaps'}
+					{@attach help({
+						title: 'Overlaps',
+						text: 'Mark where regions or instances run into each other as placed in 3D: red where duplexes clash. Click the summary at the bottom of the view for the list.',
+						doc: 'views',
+					})}
+				>
+					<SquaresIntersect />
+				</ToggleGroup.Item>
+				{#if editorCtx.currentDoc.parts.length > 1}
+					<ToggleGroup.Item
+						value="solidOtherParts"
+						title={solidOtherParts ? 'Show other Parts see-through' : 'Show other Parts solid'}
+						{@attach help({
+							text: 'Draw the other Parts of the assembly solid instead of see-through. They follow the NT model and its style either way.',
+						})}
+					>
+						<Boxes />
+					</ToggleGroup.Item>
+				{/if}
 			</ToggleGroup.Root>
+			{#if showNtModel}
+				<ToggleGroup.Root
+					type="single"
+					variant="outline"
+					size="sm"
+					value={ntStyle}
+					onValueChange={(value) => {
+						if (value === 'watercolor' || value === 'cartoon') ntStyle = value;
+					}}
+				>
+					<ToggleGroup.Item value="watercolor" title="NT style: watercolor">
+						<Droplet />
+					</ToggleGroup.Item>
+					<ToggleGroup.Item value="cartoon" title="NT style: cartoon (outlined)">
+						<PenTool />
+					</ToggleGroup.Item>
+				</ToggleGroup.Root>
+			{/if}
 		</div>
 
 		<Separator.Root orientation="vertical" class="h-5" />

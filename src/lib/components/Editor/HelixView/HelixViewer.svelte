@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { v4 as uuidv4 } from 'uuid';
 	import { onMount, untrack } from 'svelte';
+	import type { NtModelStyle } from '../View3D/ntCartoon';
 	import type { Stage } from 'svelte-konva';
 	import type { Part } from '../../../model/Part';
 	import type OligoSegment from '$lib/model/Oligo/OligoSegment.svelte';
+	import type { Vec3 } from '$lib/model/geometry3d/dnaGeometry';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import HelixView from './HelixView.svelte';
 	import View3D from '../View3D/View3D.svelte';
@@ -68,6 +70,8 @@
 	const view3DToolbarController = $state({
 		showVH: false,
 		showNtModel: false,
+		ntStyle: 'watercolor' as NtModelStyle,
+		solidOtherParts: false,
 		showCursor: false,
 		selectionMode: false,
 		lockSelection: false,
@@ -106,6 +110,7 @@
 		onDuplicateOverlay,
 		onClearOverlay,
 		onFrameOverlay,
+		onFrameBounds,
 		onToggleOverlayPlacement,
 		onResetOverlayPlacement,
 		onToggleOverlayGhost,
@@ -337,6 +342,10 @@
 		}
 	}
 
+	function onFrameBounds(min: Vec3, max: Vec3): void {
+		view3DFrameBoundsFn?.(min, max);
+	}
+
 	function onFrameOverlay(id: string): void {
 		view3DFrameOverlayFn?.(id);
 	}
@@ -353,6 +362,14 @@
 		}
 		return segSet.size > 0 ? segSet : null;
 	});
+
+	// With overlaps shown and the lens on, the strands in an overlap take the selection's place.
+	let view3DFocusedSegments = $derived(
+		(editorViewContext.showOverlaps &&
+			editorViewContext.overlapLens &&
+			editorViewContext.overlaps.lensSegments(part, editorViewContext.overlapShowSoft)) ||
+			liveFocusedSegments
+	);
 
 	// Derive the set of segments that are currently selected
 	let liveFilteredSegments = $derived.by(() => {
@@ -457,6 +474,7 @@
 		undefined
 	);
 	let view3DFrameOverlayFn = $state<((id: string) => void) | undefined>(undefined);
+	let view3DFrameBoundsFn = $state<((min: Vec3, max: Vec3) => void) | undefined>(undefined);
 </script>
 
 <div
@@ -492,6 +510,8 @@
 				{part}
 				showVH={view3DToolbarController.showVH}
 				showNtModel={view3DToolbarController.showNtModel}
+				ntStyle={view3DToolbarController.ntStyle}
+				solidOtherParts={view3DToolbarController.solidOtherParts}
 				onNtModelError={() => (view3DToolbarController.showNtModel = false)}
 				showCursor={view3DToolbarController.showCursor}
 				{csCursorIdx}
@@ -499,7 +519,7 @@
 				{oligoLengthLimits}
 				{hideContext}
 				{filterSegments}
-				focusedSegments={liveFocusedSegments}
+				focusedSegments={view3DFocusedSegments}
 				solverParams={view3DToolbarController.solverParams}
 				bind:useRelaxedPositions={view3DToolbarController.useRelaxedPositions}
 				bind:hasRelaxedPositions={view3DToolbarController.hasRelaxedPositions}
@@ -517,6 +537,7 @@
 				bind:exportOxDnaFn={view3DExportOxDnaFn}
 				bind:exportMrdnaFn={view3DExportMrdnaFn}
 				bind:frameOverlayFn={view3DFrameOverlayFn}
+				bind:frameBoundsFn={view3DFrameBoundsFn}
 				showDesign={view3DToolbarController.showDesign}
 				showCoordinateAxis={view3DToolbarController.showCoordinateAxis}
 				showPlanes={view3DToolbarController.showPlanes}

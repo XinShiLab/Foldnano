@@ -6,6 +6,7 @@ order: 6
 slug: views
 covers:
   - src/lib/components/Editor/ToolPanel/View3DPanel.svelte
+  - src/lib/components/Editor/ToolPanel/OverlapsPanel.svelte
 ---
 
 <script>
@@ -107,7 +108,7 @@ The 3D view shows the current design in **lab coordinates**. It can display:
 
 The 3D toolbar controls what's shown and what runs:
 
-- **View** toggles: helix grid (`g`), NT model (`e`), cross-section cursor (`c`), coordinate axis, and base planes (`f`). The keys work while the 3D view is the active viewer.
+- **View** toggles: helix grid (`g`), NT model (`e`), cross-section cursor (`c`), coordinate axis, base planes (`f`), and [overlaps](#checking-overlaps-in-3d). The keys work while the 3D view is the active viewer.
 - **Mode**: **Select** lets clicks in the 3D view [select strands](#select-in-3d); **Pan** keeps it view-only.
 - **Selection**: show only the strands selected in the strand viewer, and **lock** that filter so further selection changes don't affect the 3D view.
 - **RBS** (rigid-body simulation): **Relax**, relaxed layout, crossover stress, clear relaxed layout, and **Params**.
@@ -145,6 +146,27 @@ See [Simulation And Export](/docs/guide/simulation-export) for the simulation an
 The **Regions** list at the top of the **3D View Inspector** has an eye button for each region. Hiding a region removes its helices, strands, and reference mesh from the 3D view, along with any crossover that connects to it. A GLB export or screenshot leaves it out too.
 
 Hiding is only a view setting. It isn't saved with the design, can't be undone with `Ctrl/Cmd + Z`, and doesn't affect the strand view, relaxation, or oxDNA and mrDNA exports. Its plane still follows the plane visibility toggle, so you can keep repositioning it.
+
+## Checking Overlaps in 3D
+
+When you move regions or instances close to each other, their strands tangle in the 3D view and it gets hard to tell whether they actually overlap. Turn on **Overlaps** (the overlapping-squares icon) in the toolbar's **View** group to have Foldnano work it out for you.
+
+Each helix is treated as a solid rod: 2 nm across where both strands are present (a duplex), and about as wide as its drawn backbone where only one strand is. Foldnano compares helices of **different regions** of a Part, and the helices of **different instances** in an assembly. Helices of the same region sit where the lattice or your layout puts them, so they are never compared, and the touch where a crossover joins two regions is left out.
+
+- **Red** marks a clash: two duplexes take up the same space.
+- **Amber** marks an overlap involving single-stranded DNA. It is only a warning, since a single strand's drawn path is not where it really sits.
+
+Each clashing duplex is drawn as the solid it stands for, a 2 nm cylinder shown as a faint outline. Only the part of its surface that lies inside the other duplex is painted red, so the red patches are the overlap itself: the bigger they are, the deeper the clash, and they disappear as soon as you move the helices apart. Turn off **Shade clashing volumes** to see a plain red line along each clashing stretch instead.
+
+Overlaps involving single-stranded DNA are listed in the panel but not marked in 3D, since there are usually many and most are harmless. Hover one in the list to see it, or turn on **Mark ssDNA overlaps in 3D** to see them all: a thin amber dashed line along the single strand.
+
+With **Dim strands not in an overlap** on (the default), the rest of the active Part fades, so only the strands involved keep their colour.
+
+A summary at the bottom of the 3D view counts the clashes, with the deepest one in nm; click it to open the list in the **Overlaps** panel. The panel lists each pair of regions (or instances) that overlap, with how many helices and bases are involved and how deep it goes. Hover a row to fade the others; click it to move the camera onto it. Everything updates while you drag a plane or an instance.
+
+**Show in 3D** in the panel does the same as the View toggle. Closing the panel leaves the marks on, so you can keep them while you edit plane positions in the 3D View Inspector; turning the toggle off closes the panel. Overlaps are measured from the design positions (the line view), not from a relaxed RBS layout or an oxDNA replay.
+
+Before an oxDNA or mrDNA export, Foldnano also warns when duplexes clash (see [Design Checks](/docs/guide/design-checks#simulation-export)).
 
 ## Plane Gizmo
 

@@ -6,6 +6,7 @@
 
 	import AlphaAccessGate from '$lib/components/AlphaAccessGate.svelte';
 	import Hero3D from '$lib/components/landing/Hero3D.svelte';
+	import FundingAcknowledgement from '$lib/components/support/FundingAcknowledgement.svelte';
 	import fn from '$lib/assets/fn.svg';
 	import heroIllustration from '$lib/assets/landing/hero-illustration.svg';
 	import LandingIllustration, {
@@ -332,7 +333,7 @@ ctx.set_result_mutation_log(part.mutation_log)`;
 							<p
 								class="font-heading text-[10px] tracking-[0.12em] text-[var(--landing-muted)] uppercase md:text-xs md:tracking-[0.18em]"
 							>
-								Integrated Design Environment · Open-source
+								Integrated Design Environment · MIT License
 							</p>
 							<h1
 								class="mt-4 text-3xl leading-[1.05] font-extrabold text-[var(--landing-ink)] sm:text-4xl md:text-5xl"
@@ -531,36 +532,42 @@ ctx.set_result_mutation_log(part.mutation_log)`;
 
 		<footer class="border-t border-[var(--landing-border)]">
 			<div
-				class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-10 text-center text-sm text-[var(--landing-muted)] sm:flex-row sm:px-6"
+				class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-10 text-center text-sm text-[var(--landing-muted)] sm:px-6"
 			>
-				<div class="flex flex-col items-center gap-1 sm:items-start">
-					<span class="flex items-center gap-2">
-						<img src={fn} alt="" class="size-4 opacity-70" />
-						Foldnano, open-source DNA nanostructure design
-					</span>
-					<span class="text-xs">
-						Maintained by Xin Shi, Department of Chemistry, KU Leuven ·
+				<div class="flex flex-col items-center justify-between gap-4 sm:flex-row">
+					<div class="flex flex-col items-center gap-1 sm:items-start">
+						<span class="flex items-center gap-2">
+							<img src={fn} alt="" class="size-4 opacity-70" />
+							Foldnano, open-source DNA nanostructure design
+						</span>
+						<span class="text-xs">
+							Maintained by Xin Shi, Department of Chemistry, KU Leuven ·
+							<a
+								href="{GITHUB_URL}/blob/main/LICENSE"
+								target="_blank"
+								rel="noopener"
+								class="underline-offset-2 hover:text-[var(--landing-ink)] hover:underline"
+								>MIT License</a
+							>
+						</span>
+					</div>
+					<nav class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+						<a href={resolve('/editor')} class="hover:text-[var(--landing-ink)]">Editor</a>
+						<a href={resolve('/docs')} class="hover:text-[var(--landing-ink)]">Docs</a>
+						<a href={resolve('/support')} class="hover:text-[var(--landing-ink)]">Support</a>
+						<a href={resolve('/privacy')} class="hover:text-[var(--landing-ink)]">Privacy</a>
 						<a
-							href="{GITHUB_URL}/blob/main/LICENSE"
+							href={GITHUB_URL}
 							target="_blank"
 							rel="noopener"
-							class="underline-offset-2 hover:text-[var(--landing-ink)] hover:underline"
-							>MIT License</a
+							class="hover:text-[var(--landing-ink)]">GitHub</a
 						>
-					</span>
+					</nav>
 				</div>
-				<nav class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-					<a href={resolve('/editor')} class="hover:text-[var(--landing-ink)]">Editor</a>
-					<a href={resolve('/docs')} class="hover:text-[var(--landing-ink)]">Docs</a>
-					<a href={resolve('/support')} class="hover:text-[var(--landing-ink)]">Support</a>
-					<a href={resolve('/privacy')} class="hover:text-[var(--landing-ink)]">Privacy</a>
-					<a
-						href={GITHUB_URL}
-						target="_blank"
-						rel="noopener"
-						class="hover:text-[var(--landing-ink)]">GitHub</a
-					>
-				</nav>
+				<FundingAcknowledgement
+					class="items-center sm:flex-row sm:gap-4 sm:text-left"
+					textClass="max-w-3xl text-xs"
+				/>
 			</div>
 		</footer>
 	</div>

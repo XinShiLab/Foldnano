@@ -30,7 +30,9 @@ Top to bottom:
    listed on the Plugin Hub), aimed at methods developers, who are an audience too.
 4. **Closing call to action:** says designs stay on your machine and carries the cite /
    add-your-lab links (`CITATION_URL`, `/support`).
-5. **Footer:** maintainer and license line.
+5. **Footer:** maintainer and license line, with a funding row inside the same block (`FundingAcknowledgement`: ERC/EU and
+   KU Leuven logos plus the grant statement; see `support-and-reach.md`). The hero eyebrow also
+   names the MIT License so the license is visible above the fold.
 
 On small phones the header tightens (smaller link and button padding below `sm`; below 400px the
 Support link hides, since the footer and closing still link it, so the Foldnano wordmark can stay) so it never forces sideways scrolling, and the `.landing`

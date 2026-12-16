@@ -48,7 +48,7 @@ On narrower screens (such as an iPad), the toolbar buttons show only their icons
 
 | Control | What it does |
 | --- | --- |
-| **Foldnano** (with *beta* badge) | Opens the **About** dialog: the version and build, **What's New** (the last 3 months of changes, some with a **Learn more** link to the guide, and **Show earlier updates** for older ones), **Support** (add your lab to the list of institutions using Foldnano, how to cite it, star it on GitHub), the author, the licenses (MIT for the code, CC BY 4.0 for this documentation), and third-party licenses. A small blue dot before the name means What's New has entries you haven't opened yet, and inside What's New those entries carry the same dot and darker text until you next reload; some major changes are also announced once in a card at the bottom right |
+| **Foldnano** (with *beta* badge) | Opens the **About** dialog: the version and build, **What's New** (the last 3 months of changes, some with a **Learn more** link to the guide, and **Show earlier updates** for older ones), **Support** (add your lab to the list of institutions using Foldnano, how to cite it, star it on GitHub), the project and its funding, the licenses (MIT for the code, CC BY 4.0 for this documentation), and third-party licenses. A small blue dot before the name means What's New has entries you haven't opened yet, and inside What's New those entries carry the same dot and darker text until you next reload; some major changes are also announced once in a card at the bottom right |
 | **New** | Creates a new, empty document. With a GitHub repository connected, it asks whether to create a **New File** in that repository or a **Local-Only Design** kept in this browser |
 | **Open** | Opens the **Open file** dialog (see [Open dialog](#open-dialog)) |
 | Documents icon next to Open | Saves, then opens the Saved Documents page (`/toc`): every design saved in this browser |
@@ -210,7 +210,7 @@ On the right, *press ? for help* is a reminder of the workspace help (shortcuts 
 | **Replay oxDNA** | Switches the tool panel to **oxDNA Replay**, which plays back a trajectory simulated from this design's oxDNA export (see [Simulation And Export](/docs/guide/simulation-export#replaying-an-oxdna-trajectory)) |
 | **Mesh** | Wireframe regions only: switches the tool panel to **Reference Mesh** (see [Wireframe Designs](/docs/guide/wireframe#manage-the-mesh)) |
 | **Mode** | **Pan**, **Select**, **Draw**. In the 3D view, **Select** lets a click on a strand, crossover or oligo select it in the strand viewer, which scrolls to it, and Shift-drag adds everything in a box; dragging still rotates. See [Select in 3D](/docs/guide/views#select-in-3d) |
-| **View** toggles | **Helix grid** (`g`), **NT model** (`e`), **Cross-section cursor** (`c`, unavailable while the NT model is shown), **Coordinate axis**, **Base planes** (`f`) |
+| **View** toggles | **Helix grid** (`g`), **NT model** (`e`), **Cross-section cursor** (`c`, unavailable while the NT model is shown), **Coordinate axis**, **Base planes** (`f`), **Overlaps** (marks where regions or instances run into each other; click the summary at the bottom of the view for the **Overlaps** panel, see [Checking Overlaps in 3D](/docs/guide/views#checking-overlaps-in-3d)), **Other Parts solid** (assemblies only; other Parts are see-through otherwise) |
 | **Selection: show only selected strands** | Limits the 3D view to the strands selected in the strand viewer |
 | **Lock current selection** | Freezes that filter on the current selection, so you can keep selecting in the strand viewer without changing the 3D view |
 | **Relax** / **Re-relax** / **Stop** | Runs, re-runs (after topology changes), or stops the rigid-body simulation (RBS) that relaxes the design |
@@ -231,7 +231,7 @@ The **view cube** in the top-right corner of the 3D view (not on the toolbar) tu
 
 ## Tool Panel
 
-A floating panel on the right shows the options of the current tool or view. Its heading names it: **Selection Tool**, **Paint Tool**, **Modification Tool**, **Sequence Tool**, **Skip Tool**, **Insert Tool**, **New Region**, **Circular Scaffold Map**, **Sticky Ends**, **3D View Inspector**, **3D Overlays**, **oxDNA Replay**, or **Reference Mesh**.
+A floating panel on the right shows the options of the current tool or view. Its heading names it: **Selection Tool**, **Paint Tool**, **Modification Tool**, **Sequence Tool**, **Skip Tool**, **Insert Tool**, **New Region**, **Circular Scaffold Map**, **Sticky Ends**, **3D View Inspector**, **3D Overlays**, **Overlaps**, **oxDNA Replay**, or **Reference Mesh**.
 
 - **Drag** the heading to move the panel between the top and bottom of the window, or **double-click** it to flip position.
 - The **›** button collapses it to a small tab; **‹** expands it again.
