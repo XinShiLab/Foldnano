@@ -6,6 +6,7 @@
 	import * as Tabs from '$lib/components/ui/tabs/index.js';
 	import { APP_COMMIT, displayVersion } from '$lib/appInfo';
 	import { guideHref } from '$lib/components/help/help';
+	import FundingAcknowledgement from '$lib/components/support/FundingAcknowledgement.svelte';
 	import { PYODIDE_PYTHON_VERSION, PYODIDE_VERSION } from '$lib/plugin/worker/pyodideConfig';
 	import { CITATION_URL, REGISTER_LAB_URL, REPO_URL } from '$lib/support/support';
 	import {
@@ -224,6 +225,10 @@
 							Your designs stay in this browser unless you sync them to GitHub.
 							<a href={resolve('/privacy')} target="_blank" class="underline">Privacy details</a>
 						</p>
+					</section>
+					<section class="mt-6 space-y-2">
+						<h3 class="font-semibold">Funding</h3>
+						<FundingAcknowledgement textClass="text-muted-foreground" />
 					</section>
 					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				</Tabs.Content>

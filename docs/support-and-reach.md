@@ -29,6 +29,10 @@ the registration side and where Foldnano asks for support.
   Hovering a dot names every institution within `NEARBY_RADIUS`. Linked from the
   landing header nav, the landing closing CTA and footer, the doc-site footer, and the About
   Support tab.
+- **Funding acknowledgement** (`FundingAcknowledgement.svelte`, text in `FUNDING_STATEMENT`):
+  the ERC/EU and KU Leuven logos (`src/lib/assets/funders/`, the official artwork, cropped and
+  converted to WebP) on a white tile in dark mode only, so they stay legible there, plus the grant statement.
+  Shown on the About dialog's Project tab and in the landing footer.
 - **Workspace help (`?`)**: a small pinned pill links `/support` on every open, first
   visit included (see `workspace-help.md` § Support pill).
 - **Support tab** in the About dialog (`AboutDialog.svelte`): Add your lab, Cite Foldnano, Star
