@@ -4,7 +4,7 @@
 	"version": "0.11.0",
 	"license": "MIT",
 	"author": "Xin Shi (KU Leuven)",
-	"homepage": "https://fold.xinshilab.com",
+	"homepage": "https://foldnano.xinshilab.com",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/XinShiLab/foldnano.git"

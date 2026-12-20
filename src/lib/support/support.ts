@@ -1,5 +1,17 @@
 export const REPO_URL = 'https://github.com/XinShiLab/foldnano';
-export const CITATION_URL = `${REPO_URL}/blob/main/CITATION.cff`;
+// The bioRxiv preprint, by DOI so it follows new versions; keep in step with CITATION.cff and README.md.
+export const CITATION_URL = 'https://doi.org/10.64898/2026.12.18.775071';
+export const CITATION_REFERENCE =
+	'Claes, T., Vekemans, J., Van Gyes, L. & Shi, X. Foldnano: an extensible open web platform ' +
+	'for DNA nanostructure design. bioRxiv (2026).';
+export const CITATION_BIBTEX = `@article{claes2026foldnano,
+  title   = {{Foldnano}: an extensible open web platform for {DNA} nanostructure design},
+  author  = {Claes, Tom and Vekemans, Jorn and Van Gyes, Luka and Shi, Xin},
+  journal = {bioRxiv},
+  year    = {2026},
+  doi     = {10.64898/2026.12.18.775071},
+  url     = {https://doi.org/10.64898/2026.12.18.775071}
+}`;
 
 // The "Add your lab" Microsoft Forms registration form (KU Leuven account).
 export const REGISTER_LAB_URL = 'https://forms.cloud.microsoft/e/n7f7SmJrF6';

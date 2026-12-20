@@ -3,7 +3,7 @@
 **Design DNA nanostructures entirely in your browser.** No installation, no
 account, and your designs stay on your machine.
 
-**Try it:** [fold.xinshilab.com](https://fold.xinshilab.com) · **Docs:** [fold.xinshilab.com/docs](https://fold.xinshilab.com/docs)
+**Try it:** [foldnano.xinshilab.com](https://foldnano.xinshilab.com) · **Docs:** [foldnano.xinshilab.com/docs](https://foldnano.xinshilab.com/docs)
 
 > **Beta.** Foldnano is still under testing: use it with caution and keep copies of important
 > designs. You can also run it locally (see [CONTRIBUTING.md](CONTRIBUTING.md)).
@@ -28,16 +28,31 @@ account, and your designs stay on your machine.
 ## Documentation
 
 - **User guide:** getting started, editing tools, views and regions, saving, simulation and export
-  ([docs](https://fold.xinshilab.com/docs/guide/getting-started)).
+  ([docs](https://foldnano.xinshilab.com/docs/guide/getting-started)).
 - **Plugin development:** write Python plugins that run in the browser
-  ([docs](https://fold.xinshilab.com/docs/plugin-development/plugin-quickstart)).
+  ([docs](https://foldnano.xinshilab.com/docs/plugin-development/plugin-quickstart)).
 - **Contributor guide:** architecture, model invariants, and code style
-  ([docs](https://fold.xinshilab.com/docs/contributors/contributor-overview)), plus [CONTRIBUTING.md](CONTRIBUTING.md) for local setup.
+  ([docs](https://foldnano.xinshilab.com/docs/contributors/contributor-overview)), plus [CONTRIBUTING.md](CONTRIBUTING.md) for local setup.
 
 ## Citing Foldnano
 
-If you use Foldnano in your research, please cite it using [CITATION.cff](CITATION.cff) (GitHub
-shows a "Cite this repository" button).
+If you use Foldnano in your research, please cite the preprint:
+
+> Claes, T., Vekemans, J., Van Gyes, L. & Shi, X. Foldnano: an extensible open web platform for DNA
+> nanostructure design. _bioRxiv_ (2026). <https://doi.org/10.64898/2026.12.18.775071>
+
+```bibtex
+@article{claes2026foldnano,
+  title   = {{Foldnano}: an extensible open web platform for {DNA} nanostructure design},
+  author  = {Claes, Tom and Vekemans, Jorn and Van Gyes, Luka and Shi, Xin},
+  journal = {bioRxiv},
+  year    = {2026},
+  doi     = {10.64898/2026.12.18.775071},
+  url     = {https://doi.org/10.64898/2026.12.18.775071}
+}
+```
+
+GitHub's "Cite this repository" button gives the same reference, from [CITATION.cff](CITATION.cff).
 
 ## Contributing
 
@@ -72,7 +87,7 @@ MembraneMachines), and the KU Leuven C1 project (3E240488).
 
 If you reuse the documentation, please credit it like this:
 
-> Based on the [Foldnano documentation](https://fold.xinshilab.com/docs) by Xin Shi and Foldnano
+> Based on the [Foldnano documentation](https://foldnano.xinshilab.com/docs) by Xin Shi and Foldnano
 > contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 > Changes were made. (Keep the last sentence only if you changed it.)
 

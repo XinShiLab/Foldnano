@@ -10,17 +10,18 @@ covers:
 
 Foldnano needs no account, but grant reports need evidence of who uses it. Three sources work
 together: anonymous Vercel Web Analytics (counts and countries, see `routes-guide.md`), citations
-via `CITATION.cff`, and an **opt-in lab registration** that names institutions. This doc covers
+of the bioRxiv preprint, and an **opt-in lab registration** that names institutions. This doc covers
 the registration side and where Foldnano asks for support.
 
 ## Pieces
 
 - **Config and data** (`src/lib/support/support.ts`): `REGISTER_LAB_URL` (the Microsoft Forms
-  link, hosted on a KU Leuven account), `CITATION_URL`, `REPO_URL`, and `USING_INSTITUTIONS`,
+  link, hosted on a KU Leuven account), `CITATION_URL` (see § Citation), `REPO_URL`, and `USING_INSTITUTIONS`,
   the public list of institutions that agreed to be listed. Entries follow their ROR record
   (official name, `rorId`, coordinates) so duplicates merge and a map can place them;
   `countryOrRegion` is the display label (the form asks for "country or region").
-- **`/support` page** (`src/routes/support/+page.svelte`): the three asks as cards, then "Used
+- **`/support` page** (`src/routes/support/+page.svelte`): the three asks as cards (citing gets a
+  full-width one, since it holds the reference), then "Used
   at": a count of institutions and countries/regions, the world map (`UsersMap.svelte`) and the
   list. The map is an inline SVG built at render time with `d3-geo` (Equal Earth) from the
   bundled `world-atlas` country outlines, so the page contacts no map service. Land is a dot-pattern fill;
@@ -50,6 +51,16 @@ the registration side and where Foldnano asks for support.
   the grey land, in three brightness bands (`USAGE_BAND_THRESHOLDS` visitors in a run). The
   atlas is `world-atlas` countries-110m (Natural Earth), matched by ISO numeric id; codes with no
   atlas shape (e.g. Kosovo) still count on the page but are not drawn. No borders are drawn.
+
+## Citation
+
+People cite the bioRxiv preprint, not the software record. `support.ts` holds its DOI link
+(`CITATION_URL`), reference (`CITATION_REFERENCE`) and `CITATION_BIBTEX`. `CitationBlock.svelte` shows
+the reference with copy buttons on `/support` and the About Support tab; the landing page only links
+the DOI. `CITATION.cff` describes the software and
+names the preprint as `preferred-citation`, which is what GitHub's "Cite this repository" button shows;
+`README.md` § Citing Foldnano carries the same reference and its BibTeX. When the journal article is
+out, change all three together (`support.spec.ts` checks that they agree).
 
 ## Updating the visitor countries
 
