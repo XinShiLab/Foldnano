@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: 'If you use Foldnano in your research, please cite it as below.'
+message: 'If you use Foldnano in your research, please cite the preprint below.'
 title: Foldnano
 abstract: A browser-based DNA nanostructure design tool.
 type: software
@@ -11,10 +11,34 @@ authors:
     orcid: 'https://orcid.org/0000-0002-7382-5519'
 version: 0.11.0
 repository-code: 'https://github.com/XinShiLab/foldnano'
-url: 'https://fold.xinshilab.com'
+url: 'https://foldnano.xinshilab.com'
 license: MIT
 keywords:
   - DNA nanotechnology
   - DNA origami
   - computer-aided design
   - cadnano
+preferred-citation:
+  type: article
+  status: preprint
+  title: 'Foldnano: an extensible open web platform for DNA nanostructure design'
+  authors:
+    - family-names: Claes
+      given-names: Tom
+      affiliation: Department of Chemistry, KU Leuven
+    - family-names: Vekemans
+      given-names: Jorn
+      affiliation: Department of Chemistry, KU Leuven
+    - family-names: Van Gyes
+      given-names: Luka
+      affiliation: Department of Chemistry, KU Leuven
+    - family-names: Shi
+      given-names: Xin
+      affiliation: Department of Chemistry, KU Leuven
+      orcid: 'https://orcid.org/0000-0002-7382-5519'
+  journal: bioRxiv
+  year: 2026
+  month: 12
+  date-published: '2026-12-19'
+  doi: 10.64898/2026.12.18.775071
+  url: 'https://doi.org/10.64898/2026.12.18.775071'

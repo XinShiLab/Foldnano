@@ -5,7 +5,11 @@ public release; its completed items are not repeated here. Add new items to the 
 
 ## Before the paper
 
-- [ ] **Software DOI via Zenodo** (P1, before paper submission). `CITATION.cff` is ready
+- [x] **Cite the preprint** (done 2026-12-20). `CITATION.cff` (`preferred-citation`), `README.md` and
+      every in-app cite link point to the bioRxiv DOI, and public links use
+      `foldnano.xinshilab.com`. Replace the reference when the journal article is out
+      (`docs/support-and-reach.md` § Citation).
+- [ ] **Software DOI via Zenodo** (P1, before the journal article). `CITATION.cff` is ready
       (author, affiliation, Xin's ORCID) and Zenodo reads it. Enable
       the repo in Zenodo's GitHub integration, then publish a GitHub release (e.g. the beta
       version); Zenodo archives it and mints a concept DOI (latest version: put it in
