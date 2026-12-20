@@ -6,9 +6,10 @@
 	import * as Tabs from '$lib/components/ui/tabs/index.js';
 	import { APP_COMMIT, displayVersion } from '$lib/appInfo';
 	import { guideHref } from '$lib/components/help/help';
+	import CitationBlock from '$lib/components/support/CitationBlock.svelte';
 	import FundingAcknowledgement from '$lib/components/support/FundingAcknowledgement.svelte';
 	import { PYODIDE_PYTHON_VERSION, PYODIDE_VERSION } from '$lib/plugin/worker/pyodideConfig';
-	import { CITATION_URL, REGISTER_LAB_URL, REPO_URL } from '$lib/support/support';
+	import { REGISTER_LAB_URL, REPO_URL } from '$lib/support/support';
 	import {
 		RECENT_WINDOW_MONTHS,
 		publishedWhatsNew,
@@ -162,21 +163,13 @@
 									rel="noopener">Add your lab</Button
 								>
 							</li>
-							<li class="flex items-start justify-between gap-4">
-								<div>
-									<p class="font-medium">Cite Foldnano</p>
-									<p class="text-muted-foreground">
-										If Foldnano helped with a paper, poster or thesis, please cite it.
-									</p>
-								</div>
-								<Button
-									size="sm"
-									variant="outline"
-									class="shrink-0"
-									href={CITATION_URL}
-									target="_blank"
-									rel="noopener">How to cite</Button
-								>
+							<li>
+								<p class="font-medium">Cite Foldnano</p>
+								<p class="text-muted-foreground">
+									If Foldnano helped with a paper, poster or thesis, please cite our bioRxiv
+									preprint.
+								</p>
+								<CitationBlock class="mt-2" />
 							</li>
 							<li class="flex items-start justify-between gap-4">
 								<div>

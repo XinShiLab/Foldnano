@@ -73,8 +73,8 @@ The dialog's other tabs are Support (see `support-and-reach.md`), Project and Li
   timezone), each rendered as **Area:** text.
 - **Show earlier updates (N)** reveals the `earlier` entries in the same month groups.
 
-The other tabs: **Project** (maintainer, contributors, and links to the source, issues and
-`CITATION.cff` on the public repo, `REPO_URL`) and **License** (Foldnano's license plus the
+The other tabs: **Project** (maintainer, contributors, and links to the source and issues on
+the public repo, `REPO_URL`, and the funding statement) and **License** (Foldnano's license plus the
 notable third-party credits, which mirror `THIRD_PARTY_NOTICES.md`).
 
 Old entries are never deleted; the file doubles as a changelog. Change the window with

@@ -1,14 +1,10 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 
+	import CitationBlock from '$lib/components/support/CitationBlock.svelte';
 	import UsersMap from '$lib/components/support/UsersMap.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import {
-		CITATION_URL,
-		REGISTER_LAB_URL,
-		REPO_URL,
-		USING_INSTITUTIONS,
-	} from '$lib/support/support';
+	import { REGISTER_LAB_URL, REPO_URL, USING_INSTITUTIONS } from '$lib/support/support';
 	import usageCountries from '$lib/support/usage-countries.json';
 
 	const regionCount = new Set(USING_INSTITUTIONS.map((i) => i.countryCode)).size;
@@ -24,13 +20,6 @@
 			label: 'Add your lab',
 			href: REGISTER_LAB_URL,
 			primary: true,
-		},
-		{
-			title: 'Cite Foldnano',
-			text: 'If Foldnano helped with a paper, poster or thesis, please cite it.',
-			label: 'How to cite',
-			href: CITATION_URL,
-			primary: false,
 		},
 		{
 			title: 'Star the repository',
@@ -62,7 +51,7 @@
 			</p>
 		</header>
 
-		<section class="grid gap-4 sm:grid-cols-3">
+		<section class="grid gap-4 sm:grid-cols-2">
 			{#each ASKS as ask (ask.title)}
 				<div class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
 					<h2 class="font-semibold">{ask.title}</h2>
@@ -76,6 +65,13 @@
 					>
 				</div>
 			{/each}
+			<div class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 sm:col-span-2">
+				<h2 class="font-semibold">Cite Foldnano</h2>
+				<p class="text-sm text-muted-foreground">
+					If Foldnano helped with a paper, poster or thesis, please cite our bioRxiv preprint.
+				</p>
+				<CitationBlock />
+			</div>
 		</section>
 
 		<section class="space-y-4">
