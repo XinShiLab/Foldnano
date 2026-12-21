@@ -9,6 +9,9 @@ covers:
   - src/lib/components/NoticeStack.svelte
   - src/lib/notices/**
   - src/lib/browserSupport.ts
+  - src/lib/site.ts
+  - src/lib/components/SeoMeta.svelte
+  - static/robots.txt
 ---
 
 # Routes Guide
@@ -30,6 +33,7 @@ SvelteKit route map for the editor. The runtime working copy lives in **IndexedD
 | `/support`                  | `src/routes/support/+page.svelte`   | Support asks; map of labs and visitor countries |
 | `/docs`, `/docs/[...slug]`  | `src/routes/docs/**`                | Doc site (user guide, plugin dev, contributors) |
 | `/testpage`                 | `src/routes/testpage/+page.svelte`  | Internal dev/debug                              |
+| `/sitemap.xml`              | `src/routes/sitemap.xml/+server.ts` | Public pages and every doc page, for crawlers   |
 | `/api/auth/github`          | …                                   | GitHub OAuth init (optional `returnTo`)         |
 | `/api/auth/github/callback` | …                                   | OAuth callback (sets httpOnly token cookies)    |
 | `/api/auth/github/install`  | …                                   | GitHub App install/configure redirect           |
@@ -143,6 +147,23 @@ Vercel Web Analytics on every route. `beforeSend` is wired to `redactAnalyticsEv
 which rewrites document-scoped paths (`/editor/[docId]`, `/oligos/[docId]`) to their route pattern before
 the event leaves the browser, so no document ID reaches analytics.
 
+## Search and Link Previews
+
+Head tags split in two. The root `+layout.svelte` writes the site-wide ones on every route:
+canonical link and `og:url` (path only, no query), `og:site_name`, the share card (`og:image`,
+`twitter:card`) and the apple-touch-icon. Each public page renders `SeoMeta` for its `<title>`,
+description and their `og:` twins; app-internal routes set only a `<title>`. The landing page also
+carries JSON-LD (`WebApplication`) built from `src/lib/site.ts` and the citation constants in
+`src/lib/support/support.ts`.
+
+Absolute URLs come from `SITE_ORIGIN` in `src/lib/site.ts`, the official host, not the request
+origin, so Vercel preview builds and self-hosted copies still name the official site as canonical
+(Vercel already marks preview URLs `noindex`). `static/robots.txt` keeps crawlers out of
+per-design and internal routes and points at `/sitemap.xml`, which lists `SITEMAP_PATHS` plus
+every doc page from `listDocPages()`; a new public page outside the docs goes into
+`SITEMAP_PATHS`. The card itself is `static/og-image.png`, rendered by `pnpm og-image` (see the `scripts/og-image/`
+entry in `docs/dev-tooling.md`).
+
 ## Preference Cookies
 
 The root `+layout.server.ts` reads the dismissal cookies for every route: the privacy notice
@@ -196,6 +217,7 @@ All GitHub API calls **must** go through `/api/github/*`. The OAuth token sits i
 - **Don't relax the `/api/*` Fetch Metadata guard** to let cross-site scripts in. If a new flow needs a cross-site entry, make it a top-level navigation.
 - **Don't make GitHub API requests from the client.** Add a SvelteKit `+server.ts` route under `/api/github/*` and call it via `src/lib/services/github/api.ts`.
 - **Don't load the editor from a non-browser context.** Routes that mount `Editor.svelte` must use lazy import with `ssr = false` (already set on the editor pages).
+- **Don't set `og:image`, canonical or `og:url` in a page.** The root layout writes them once; a page repeating them leaves crawlers two values. Give a page its title and description through `SeoMeta`.
 - **Don't bypass `EditorDocumentSession`** when loading or saving the active document — it owns the storage manager, history stack, and GitHub metadata wiring.
 
 ## Related Docs

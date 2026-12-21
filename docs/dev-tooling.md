@@ -7,6 +7,7 @@ covers:
   - scripts/lint-changed.sh
   - scripts/screenshots-to-webp.sh
   - scripts/docs-screenshots.ts
+  - scripts/og-image/**
   - scripts/vite-third-party-licenses.ts
   - scripts/vite-sandbox-worker.ts
   - scripts/vite-pyodide.ts
@@ -125,6 +126,12 @@ its environment at runtime (`$env/dynamic/private`), and Vercel deploys separate
   `SCREENSHOTS_OUT=<dir>` keeps PNGs elsewhere for trying a set out. Only the `assemblies` set is
   scripted so far; older guide images were taken by hand. Rerun a set when its page's UI changes
   and review the image diff.
+- **`scripts/og-image/`** (`pnpm og-image`) — the social preview image. `template.html` is
+  the 1200×630 card (logo, headline, feature chips, a crop of the landing page's
+  `editor-example.webp`); `render.ts` opens it in Playwright's Chromium (or installed Chrome) and
+  writes `static/og-image.png` and the 180×180 `static/apple-touch-icon.png`. No dev server
+  needed. Rerender when the tagline, logo or showcase screenshot changes; the tags that use it
+  are in `docs/routes-guide.md` § Search and Link Previews.
 
 ## Boundaries / Don'ts
 

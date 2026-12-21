@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 
+	import SeoMeta from '$lib/components/SeoMeta.svelte';
+
 	const CONTROLLER = 'Prof. Xin Shi, Department of Chemistry, KU Leuven';
 	const LAST_UPDATED = '2026-11-29';
 
@@ -70,10 +72,10 @@
 	];
 </script>
 
-<svelte:head>
-	<title>Privacy · Foldnano</title>
-	<meta name="description" content="How Foldnano handles your designs, cookies, and data." />
-</svelte:head>
+<SeoMeta
+	title="Privacy · Foldnano"
+	description="How Foldnano handles your designs, cookies, and data."
+/>
 
 <main class="min-h-dvh bg-background px-4 py-10 text-foreground">
 	<article class="mx-auto prose max-w-3xl prose-neutral dark:prose-invert">

@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 
 	import AskAiMenu from '$lib/components/docs/AskAiMenu.svelte';
+	import SeoMeta from '$lib/components/SeoMeta.svelte';
 
 	import type { PageData } from './$types';
 
@@ -28,10 +29,7 @@
 	});
 </script>
 
-<svelte:head>
-	<title>{data.title} – Foldnano Docs</title>
-	<meta name="description" content={data.description} />
-</svelte:head>
+<SeoMeta title="{data.title} – Foldnano Docs" description={data.description} type="article" />
 
 <div class="flex gap-8">
 	<div class="min-w-0 flex-1 py-8">

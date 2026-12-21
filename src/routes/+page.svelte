@@ -15,9 +15,39 @@
 	} from '$lib/components/landing/LandingIllustration.svelte';
 	import editorExample from '$lib/assets/landing/showcase/editor-example.webp';
 	import oxdnaReplay from '$lib/assets/landing/showcase/oxdna-replay.webp';
-	import { CITATION_URL } from '$lib/support/support';
+	import SeoMeta from '$lib/components/SeoMeta.svelte';
+	import { OG_IMAGE, SITE_NAME, SITE_ORIGIN } from '$lib/site';
+	import { CITATION_URL, REPO_URL } from '$lib/support/support';
 
 	import type { PageData } from './$types';
+
+	const PAGE_TITLE = 'Foldnano: DNA nanostructure design in your browser';
+	const PAGE_DESCRIPTION =
+		'Free, open-source, local-first DNA origami design tool. Mix lattices, run Python plugins, and export to oxDNA/mrDNA. No installation, no account.';
+	// `<` is escaped so no string can close the script tag early.
+	const structuredData = JSON.stringify({
+		'@context': 'https://schema.org',
+		'@type': 'WebApplication',
+		name: SITE_NAME,
+		url: SITE_ORIGIN,
+		description: PAGE_DESCRIPTION,
+		image: OG_IMAGE.url,
+		applicationCategory: 'DesignApplication',
+		operatingSystem: 'Any (web browser)',
+		browserRequirements: 'Requires JavaScript and WebGL',
+		isAccessibleForFree: true,
+		offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
+		license: 'https://opensource.org/licenses/MIT',
+		sameAs: [REPO_URL],
+		citation: CITATION_URL,
+		creator: {
+			'@type': 'Organization',
+			name: 'Xin Shi Lab, KU Leuven',
+			parentOrganization: { '@type': 'CollegeOrUniversity', name: 'KU Leuven' },
+		},
+	}).replace(/</g, '\\u003c');
+	// Split closing tag: a literal one would end this script block.
+	const jsonLdTag = `<script type="application/ld+json">${structuredData}<${'/'}script>`;
 
 	let { data }: { data: PageData } = $props();
 
@@ -236,18 +266,10 @@ ctx.set_result_mutation_log(part.mutation_log)`;
 	});
 </script>
 
+<SeoMeta title={PAGE_TITLE} description={PAGE_DESCRIPTION} />
 <svelte:head>
-	<title>Foldnano: DNA nanostructure design in your browser</title>
-	<meta
-		name="description"
-		content="Free, open-source, local-first DNA origami design tool. Mix lattices, run Python plugins, and export to oxDNA/mrDNA. No installation, no account."
-	/>
-	<meta property="og:title" content="Foldnano: DNA nanostructure design in your browser" />
-	<meta
-		property="og:description"
-		content="Free, open-source, local-first DNA origami design tool. Mix lattices, run Python plugins, and export to oxDNA/mrDNA. No installation, no account."
-	/>
-	<meta property="og:type" content="website" />
+	<!-- eslint-disable-next-line svelte/no-at-html-tags -- static JSON-LD built from constants -->
+	{@html jsonLdTag}
 </svelte:head>
 
 <AlphaAccessGate
