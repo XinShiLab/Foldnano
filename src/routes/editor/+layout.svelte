@@ -12,8 +12,8 @@
 
 <AlphaAccessGate
 	granted={data.alphaAccessGranted}
-	title="Beta Testing"
-	description="Foldnano is in beta and still under testing. Use it with caution and keep copies of important designs."
+	title="Alpha Testing"
+	description="Ahead of the public beta and still under testing: use it with caution and keep copies of important designs."
 >
 	{#snippet footer()}
 		<p>Do not use it for production work.</p>

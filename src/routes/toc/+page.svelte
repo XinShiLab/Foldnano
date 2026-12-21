@@ -34,6 +34,11 @@
 	import DesignIdChip from '$lib/components/Editor/DesignIdChip.svelte';
 	import DesignFingerprintGlyph from '$lib/components/DesignFingerprintGlyph.svelte';
 	import { trustedNow } from '$lib/services/serverClock';
+	import AlphaAccessGate from '$lib/components/AlphaAccessGate.svelte';
+
+	import type { PageData } from './$types';
+
+	let { data }: { data: PageData } = $props();
 
 	const SORT_OPTIONS = {
 		'modified-desc': 'Last modified (newest)',
@@ -196,255 +201,259 @@
 	<title>Saved Documents - Foldnano</title>
 </svelte:head>
 
-<main data-stable-gutter class="min-h-dvh bg-background text-foreground">
-	<div class="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-8">
-		<header
-			class="flex flex-col gap-4 border-b border-border pb-5 md:flex-row md:items-end md:justify-between"
-		>
-			<div>
-				<p class="text-xs font-medium text-muted-foreground uppercase">Foldnano</p>
-				<h1 class="text-2xl font-semibold">Saved Documents</h1>
-			</div>
-			<div class="flex gap-2">
-				{#if documents.length > 0}
-					<Button
-						variant="outline"
-						disabled={isExporting}
-						title="Download every design saved in this browser as one .zip of .fn.json files"
-						onclick={handleDownloadAll}
-					>
-						{#if isExporting}
-							<LoaderCircle class="size-4 animate-spin" />
-						{:else}
-							<Download class="size-4" />
-						{/if}
-						Download All
-					</Button>
-				{/if}
-				<Button onclick={() => goto(resolve('/editor'))}>
-					<FilePlus class="size-4" />
-					New Document
-				</Button>
-			</div>
-		</header>
-
-		{#if documents.length === 0}
-			<div class="border border-border p-8 text-center">
-				<p class="text-sm font-medium">No saved documents</p>
-				<p class="mt-1 text-sm text-muted-foreground">
-					Documents are automatically saved to your browser as you edit.
-				</p>
-				<div class="mt-4 flex justify-center">
+<AlphaAccessGate granted={data.alphaAccessGranted} title="Alpha Testing">
+	<main data-stable-gutter class="min-h-dvh bg-background text-foreground">
+		<div class="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-8">
+			<header
+				class="flex flex-col gap-4 border-b border-border pb-5 md:flex-row md:items-end md:justify-between"
+			>
+				<div>
+					<p class="text-xs font-medium text-muted-foreground uppercase">Foldnano</p>
+					<h1 class="text-2xl font-semibold">Saved Documents</h1>
+				</div>
+				<div class="flex gap-2">
+					{#if documents.length > 0}
+						<Button
+							variant="outline"
+							disabled={isExporting}
+							title="Download every design saved in this browser as one .zip of .fn.json files"
+							onclick={handleDownloadAll}
+						>
+							{#if isExporting}
+								<LoaderCircle class="size-4 animate-spin" />
+							{:else}
+								<Download class="size-4" />
+							{/if}
+							Download All
+						</Button>
+					{/if}
 					<Button onclick={() => goto(resolve('/editor'))}>
 						<FilePlus class="size-4" />
-						Create Your First Document
+						New Document
 					</Button>
 				</div>
-			</div>
-		{:else}
-			<section class="grid gap-3">
-				<div class="flex flex-wrap items-center justify-between gap-3">
-					<div class="flex flex-wrap items-center gap-2">
-						<ToggleGroup.Root
-							type="single"
-							variant="outline"
-							size="sm"
-							value={sourceFilter}
-							onValueChange={(v) => v && setParam('source', v, DEFAULT_SOURCE)}
-							aria-label="Filter by source"
-						>
-							<ToggleGroup.Item value="all">All</ToggleGroup.Item>
-							<ToggleGroup.Item value="local">Local</ToggleGroup.Item>
-							<ToggleGroup.Item value="github">GitHub</ToggleGroup.Item>
-						</ToggleGroup.Root>
-						<Select.Root
-							type="single"
-							value={sortKey}
-							onValueChange={(v) => setParam('sort', v, DEFAULT_SORT)}
-						>
-							<Select.Trigger size="sm" aria-label="Sort documents">
-								{SORT_OPTIONS[sortKey]}
-							</Select.Trigger>
-							<Select.Content>
-								{#each Object.entries(SORT_OPTIONS) as [value, label] (value)}
-									<Select.Item {value} {label}>{label}</Select.Item>
-								{/each}
-							</Select.Content>
-						</Select.Root>
-					</div>
-					<div class="flex items-center gap-3">
-						<p class="text-xs text-muted-foreground">
-							{#if visibleDocuments.length === documents.length}
-								{documents.length} document{documents.length === 1 ? '' : 's'}
-							{:else}
-								{visibleDocuments.length} of {documents.length} documents
-							{/if}
-						</p>
-						<ToggleGroup.Root
-							type="single"
-							variant="outline"
-							size="sm"
-							value={viewMode}
-							onValueChange={(v) => v && setParam('view', v, DEFAULT_VIEW)}
-							aria-label="Layout"
-						>
-							<ToggleGroup.Item value="cards" title="Card view" aria-label="Card view">
-								<LayoutList />
-							</ToggleGroup.Item>
-							<ToggleGroup.Item value="compact" title="Compact view" aria-label="Compact view">
-								<Rows3 />
-							</ToggleGroup.Item>
-						</ToggleGroup.Root>
+			</header>
+
+			{#if documents.length === 0}
+				<div class="border border-border p-8 text-center">
+					<p class="text-sm font-medium">No saved documents</p>
+					<p class="mt-1 text-sm text-muted-foreground">
+						Documents are automatically saved to your browser as you edit.
+					</p>
+					<div class="mt-4 flex justify-center">
+						<Button onclick={() => goto(resolve('/editor'))}>
+							<FilePlus class="size-4" />
+							Create Your First Document
+						</Button>
 					</div>
 				</div>
-
-				{#if visibleDocuments.length === 0}
-					<div class="border border-border p-8 text-center text-sm text-muted-foreground">
-						No {sourceFilter === 'github' ? 'GitHub-synced' : 'local-only'} documents.
+			{:else}
+				<section class="grid gap-3">
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<div class="flex flex-wrap items-center gap-2">
+							<ToggleGroup.Root
+								type="single"
+								variant="outline"
+								size="sm"
+								value={sourceFilter}
+								onValueChange={(v) => v && setParam('source', v, DEFAULT_SOURCE)}
+								aria-label="Filter by source"
+							>
+								<ToggleGroup.Item value="all">All</ToggleGroup.Item>
+								<ToggleGroup.Item value="local">Local</ToggleGroup.Item>
+								<ToggleGroup.Item value="github">GitHub</ToggleGroup.Item>
+							</ToggleGroup.Root>
+							<Select.Root
+								type="single"
+								value={sortKey}
+								onValueChange={(v) => setParam('sort', v, DEFAULT_SORT)}
+							>
+								<Select.Trigger size="sm" aria-label="Sort documents">
+									{SORT_OPTIONS[sortKey]}
+								</Select.Trigger>
+								<Select.Content>
+									{#each Object.entries(SORT_OPTIONS) as [value, label] (value)}
+										<Select.Item {value} {label}>{label}</Select.Item>
+									{/each}
+								</Select.Content>
+							</Select.Root>
+						</div>
+						<div class="flex items-center gap-3">
+							<p class="text-xs text-muted-foreground">
+								{#if visibleDocuments.length === documents.length}
+									{documents.length} document{documents.length === 1 ? '' : 's'}
+								{:else}
+									{visibleDocuments.length} of {documents.length} documents
+								{/if}
+							</p>
+							<ToggleGroup.Root
+								type="single"
+								variant="outline"
+								size="sm"
+								value={viewMode}
+								onValueChange={(v) => v && setParam('view', v, DEFAULT_VIEW)}
+								aria-label="Layout"
+							>
+								<ToggleGroup.Item value="cards" title="Card view" aria-label="Card view">
+									<LayoutList />
+								</ToggleGroup.Item>
+								<ToggleGroup.Item value="compact" title="Compact view" aria-label="Compact view">
+									<Rows3 />
+								</ToggleGroup.Item>
+							</ToggleGroup.Root>
+						</div>
 					</div>
-				{:else if viewMode === 'compact'}
-					<div class="overflow-x-auto border border-border bg-card">
-						<table class="w-full table-fixed text-sm">
-							<thead class="border-b border-border text-left text-xs text-muted-foreground">
-								<tr>
-									<th class="px-3 py-2 font-medium">Name</th>
-									<th class="hidden px-3 py-2 font-medium md:table-cell">GitHub</th>
-									<th class="hidden w-44 px-3 py-2 font-medium sm:table-cell">Modified</th>
-									<th class="w-28 px-3 py-2"><span class="sr-only">Actions</span></th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each visibleDocuments as doc (doc.id)}
-									{@const meta = githubMeta[doc.id]}
-									<tr class="border-b border-border last:border-b-0 hover:bg-muted/50">
-										<td class="px-3 py-1.5 font-medium">
-											<div class="flex min-w-0 items-center gap-2">
-												<a
-													href={resolve(`/editor/${doc.id}`)}
-													tabindex="-1"
-													title={helixSummary(doc)}
-												>
-													<DesignFingerprintGlyph fingerprint={doc.fingerprint} size={24} />
-												</a>
-												<span class="truncate">
-													<a href={resolve(`/editor/${doc.id}`)} class="hover:underline"
-														>{doc.name || UNTITLED}</a
+
+					{#if visibleDocuments.length === 0}
+						<div class="border border-border p-8 text-center text-sm text-muted-foreground">
+							No {sourceFilter === 'github' ? 'GitHub-synced' : 'local-only'} documents.
+						</div>
+					{:else if viewMode === 'compact'}
+						<div class="overflow-x-auto border border-border bg-card">
+							<table class="w-full table-fixed text-sm">
+								<thead class="border-b border-border text-left text-xs text-muted-foreground">
+									<tr>
+										<th class="px-3 py-2 font-medium">Name</th>
+										<th class="hidden px-3 py-2 font-medium md:table-cell">GitHub</th>
+										<th class="hidden w-44 px-3 py-2 font-medium sm:table-cell">Modified</th>
+										<th class="w-28 px-3 py-2"><span class="sr-only">Actions</span></th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each visibleDocuments as doc (doc.id)}
+										{@const meta = githubMeta[doc.id]}
+										<tr class="border-b border-border last:border-b-0 hover:bg-muted/50">
+											<td class="px-3 py-1.5 font-medium">
+												<div class="flex min-w-0 items-center gap-2">
+													<a
+														href={resolve(`/editor/${doc.id}`)}
+														tabindex="-1"
+														title={helixSummary(doc)}
 													>
-													<DesignIdChip id={doc.id} class="ml-1 hidden font-normal sm:inline" />
-												</span>
+														<DesignFingerprintGlyph fingerprint={doc.fingerprint} size={24} />
+													</a>
+													<span class="truncate">
+														<a href={resolve(`/editor/${doc.id}`)} class="hover:underline"
+															>{doc.name || UNTITLED}</a
+														>
+														<DesignIdChip id={doc.id} class="ml-1 hidden font-normal sm:inline" />
+													</span>
+												</div>
+											</td>
+											<td class="hidden px-3 py-1.5 md:table-cell">
+												{#if meta}
+													<div
+														class="flex items-center gap-1.5 font-mono text-xs text-blue-700"
+														title={githubPath(meta)}
+													>
+														{@render githubIcon()}
+														<span class="truncate">{githubPath(meta)}</span>
+													</div>
+												{/if}
+											</td>
+											<td
+												class="hidden px-3 py-1.5 text-xs whitespace-nowrap text-muted-foreground sm:table-cell"
+											>
+												{formatDate(doc.lastModified)}
+											</td>
+											<td class="px-3 py-1.5">
+												<div class="flex justify-end gap-1">
+													<Button
+														variant="ghost"
+														size="icon-sm"
+														title="Open"
+														aria-label="Open {doc.name || UNTITLED}"
+														onclick={() => goto(resolve(`/editor/${doc.id}`))}
+													>
+														<SquareArrowOutUpRight />
+													</Button>
+													<Button
+														variant="ghost"
+														size="icon-sm"
+														title="View oligos"
+														aria-label="View oligos for {doc.name || UNTITLED}"
+														onclick={() => goto(resolve(`/oligos/${doc.id}`))}
+													>
+														<FileSpreadsheet />
+													</Button>
+													<Button
+														variant="ghost"
+														size="icon-sm"
+														title="Delete"
+														aria-label="Delete {doc.name || UNTITLED}"
+														class="text-destructive hover:text-destructive"
+														onclick={() => handleDelete(doc.id, doc.name)}
+													>
+														<Trash2 />
+													</Button>
+												</div>
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{:else}
+						<div class="grid gap-3">
+							{#each visibleDocuments as doc (doc.id)}
+								{@const meta = githubMeta[doc.id]}
+								<article
+									class="flex flex-col gap-4 border border-border bg-card p-4 md:flex-row md:items-center md:justify-between"
+								>
+									<div class="flex min-w-0 items-center gap-4">
+										<a href={resolve(`/editor/${doc.id}`)} tabindex="-1" title={helixSummary(doc)}>
+											<DesignFingerprintGlyph fingerprint={doc.fingerprint} size={72} />
+										</a>
+										<div class="min-w-0">
+											<h3 class="truncate text-base font-semibold">
+												<a href={resolve(`/editor/${doc.id}`)} class="hover:underline"
+													>{doc.name || UNTITLED}</a
+												>
+											</h3>
+											<div
+												class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
+											>
+												<span>Modified: {formatDate(doc.lastModified)}</span>
+												{#if helixSummary(doc)}<span>{helixSummary(doc)}</span>{/if}
+												<span class="flex items-center">ID <DesignIdChip id={doc.id} /></span>
 											</div>
-										</td>
-										<td class="hidden px-3 py-1.5 md:table-cell">
 											{#if meta}
 												<div
-													class="flex items-center gap-1.5 font-mono text-xs text-blue-700"
-													title={githubPath(meta)}
+													class="mt-1 flex items-center gap-1.5 truncate font-mono text-xs text-blue-700"
 												>
 													{@render githubIcon()}
-													<span class="truncate">{githubPath(meta)}</span>
+													{githubPath(meta)}
 												</div>
 											{/if}
-										</td>
-										<td
-											class="hidden px-3 py-1.5 text-xs whitespace-nowrap text-muted-foreground sm:table-cell"
-										>
-											{formatDate(doc.lastModified)}
-										</td>
-										<td class="px-3 py-1.5">
-											<div class="flex justify-end gap-1">
-												<Button
-													variant="ghost"
-													size="icon-sm"
-													title="Open"
-													aria-label="Open {doc.name || UNTITLED}"
-													onclick={() => goto(resolve(`/editor/${doc.id}`))}
-												>
-													<SquareArrowOutUpRight />
-												</Button>
-												<Button
-													variant="ghost"
-													size="icon-sm"
-													title="View oligos"
-													aria-label="View oligos for {doc.name || UNTITLED}"
-													onclick={() => goto(resolve(`/oligos/${doc.id}`))}
-												>
-													<FileSpreadsheet />
-												</Button>
-												<Button
-													variant="ghost"
-													size="icon-sm"
-													title="Delete"
-													aria-label="Delete {doc.name || UNTITLED}"
-													class="text-destructive hover:text-destructive"
-													onclick={() => handleDelete(doc.id, doc.name)}
-												>
-													<Trash2 />
-												</Button>
-											</div>
-										</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</div>
-				{:else}
-					<div class="grid gap-3">
-						{#each visibleDocuments as doc (doc.id)}
-							{@const meta = githubMeta[doc.id]}
-							<article
-								class="flex flex-col gap-4 border border-border bg-card p-4 md:flex-row md:items-center md:justify-between"
-							>
-								<div class="flex min-w-0 items-center gap-4">
-									<a href={resolve(`/editor/${doc.id}`)} tabindex="-1" title={helixSummary(doc)}>
-										<DesignFingerprintGlyph fingerprint={doc.fingerprint} size={72} />
-									</a>
-									<div class="min-w-0">
-										<h3 class="truncate text-base font-semibold">
-											<a href={resolve(`/editor/${doc.id}`)} class="hover:underline"
-												>{doc.name || UNTITLED}</a
-											>
-										</h3>
-										<div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-											<span>Modified: {formatDate(doc.lastModified)}</span>
-											{#if helixSummary(doc)}<span>{helixSummary(doc)}</span>{/if}
-											<span class="flex items-center">ID <DesignIdChip id={doc.id} /></span>
 										</div>
-										{#if meta}
-											<div
-												class="mt-1 flex items-center gap-1.5 truncate font-mono text-xs text-blue-700"
-											>
-												{@render githubIcon()}
-												{githubPath(meta)}
-											</div>
-										{/if}
 									</div>
-								</div>
-								<div class="flex shrink-0 gap-2">
-									<Button
-										variant="outline"
-										size="sm"
-										onclick={() => goto(resolve(`/editor/${doc.id}`))}
-									>
-										Open
-									</Button>
-									<Button size="sm" onclick={() => goto(resolve(`/oligos/${doc.id}`))}>
-										<FileSpreadsheet class="size-4" />
-										View Oligos
-									</Button>
-									<Button
-										variant="destructive"
-										size="sm"
-										onclick={() => handleDelete(doc.id, doc.name)}
-									>
-										<Trash2 class="size-4" />
-										Delete
-									</Button>
-								</div>
-							</article>
-						{/each}
-					</div>
-				{/if}
-			</section>
-		{/if}
-	</div>
-</main>
+									<div class="flex shrink-0 gap-2">
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={() => goto(resolve(`/editor/${doc.id}`))}
+										>
+											Open
+										</Button>
+										<Button size="sm" onclick={() => goto(resolve(`/oligos/${doc.id}`))}>
+											<FileSpreadsheet class="size-4" />
+											View Oligos
+										</Button>
+										<Button
+											variant="destructive"
+											size="sm"
+											onclick={() => handleDelete(doc.id, doc.name)}
+										>
+											<Trash2 class="size-4" />
+											Delete
+										</Button>
+									</div>
+								</article>
+							{/each}
+						</div>
+					{/if}
+				</section>
+			{/if}
+		</div>
+	</main>
+</AlphaAccessGate>

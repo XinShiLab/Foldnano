@@ -563,8 +563,8 @@ If the deleted document is the currently open document, the editor resets to a f
 
 ## Exporting All Designs
 
-`/toc` **Download All** calls `exportAllDesigns()` (`src/lib/services/storage/designArchive.ts`),
-which zips every listed design with `fflate`:
+`/toc` and `/toc/download` **Download All** call `exportAllDesigns()`
+(`src/lib/services/storage/designArchive.ts`), which zips every listed design with `fflate`:
 
 - one `<name>.fn.json` per design, the **stored snapshot as is** (no migrate, no repair; only the
   name is left out, as in every file), so a design that can't be opened still gets out. Names go through `exportBaseName()`; repeats get
@@ -578,7 +578,8 @@ which zips every listed design with `fflate`:
 
 Backups, view context, plugins and error logs are left out. The export reads IndexedDB only, so
 edits an open editor tab hasn't autosaved yet aren't included. `zipSync` runs on the main thread,
-which is fine at typical library sizes.
+which is fine at typical library sizes. `downloadSavedDesign()` is the one-design counterpart for
+`/toc/download`: the stored snapshot with a fresh export stamp, like the editor's download.
 
 ## Current Design Notes
 
