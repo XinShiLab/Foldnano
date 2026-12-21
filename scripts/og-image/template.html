@@ -1,0 +1,147 @@
+<!doctype html>
+<!-- Source of static/og-image.png (1200×630), rendered by scripts/og-image/render.ts. -->
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<style>
+			@font-face {
+				font-family: 'Nunito Sans';
+				src: url('../../node_modules/@fontsource-variable/nunito-sans/files/nunito-sans-latin-wght-normal.woff2')
+					format('woff2');
+				font-weight: 200 1000;
+			}
+			@font-face {
+				font-family: 'JetBrains Mono';
+				src: url('../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2')
+					format('woff2');
+				font-weight: 100 800;
+			}
+			* {
+				box-sizing: border-box;
+				margin: 0;
+			}
+			html,
+			body {
+				width: 1200px;
+				height: 630px;
+				overflow: hidden;
+			}
+			body {
+				position: relative;
+				font-family: 'Nunito Sans', sans-serif;
+				color: #16202e;
+				background:
+					radial-gradient(circle at 12px 12px, rgba(138, 143, 152, 0.28) 1.3px, transparent 1.6px) 0
+						0 / 24px 24px,
+					linear-gradient(135deg, #ffffff 0%, #f3f6fa 60%, #e9eff7 100%);
+			}
+			.text {
+				position: absolute;
+				left: 72px;
+				top: 64px;
+				width: 500px;
+				height: 502px;
+				display: flex;
+				flex-direction: column;
+			}
+			.brand {
+				display: flex;
+				align-items: center;
+				gap: 18px;
+			}
+			.brand svg {
+				width: 64px;
+				height: 64px;
+			}
+			.brand span {
+				font-size: 50px;
+				font-weight: 800;
+				letter-spacing: -0.02em;
+			}
+			h1 {
+				margin-top: 52px;
+				font-size: 52px;
+				line-height: 1.08;
+				font-weight: 800;
+				letter-spacing: -0.025em;
+			}
+			h1 em {
+				font-style: normal;
+				color: #2b6cb5;
+			}
+			.chips {
+				margin-top: 30px;
+				display: flex;
+				flex-wrap: wrap;
+				gap: 10px;
+			}
+			.chips span {
+				font-family: 'JetBrains Mono', monospace;
+				font-size: 17px;
+				font-weight: 500;
+				padding: 6px 12px;
+				border-radius: 8px;
+				background: rgba(43, 108, 181, 0.08);
+				color: #24548c;
+			}
+			.url {
+				margin-top: auto;
+				font-family: 'JetBrains Mono', monospace;
+				font-size: 20px;
+				font-weight: 500;
+				color: #5b6575;
+			}
+			.shot {
+				position: absolute;
+				left: 620px;
+				top: 70px;
+				width: 760px;
+				height: 492px;
+				border-radius: 16px;
+				overflow: hidden;
+				border: 1px solid rgba(22, 32, 46, 0.12);
+				box-shadow:
+					0 30px 60px -20px rgba(22, 40, 70, 0.35),
+					0 8px 20px -8px rgba(22, 40, 70, 0.2);
+				background: #fff url('../../src/lib/assets/landing/showcase/editor-example.webp') no-repeat;
+				/* Crop to the 3D view + strand view, leaving out the plugin sidebar. */
+				background-size: 1180px auto;
+				background-position: -266px -4px;
+			}
+			.bar {
+				position: absolute;
+				left: 0;
+				right: 0;
+				bottom: 0;
+				height: 8px;
+				background: linear-gradient(90deg, #2b6cb5 0%, #2b6cb5 70%, #5e9b73 70%, #5e9b73 100%);
+			}
+		</style>
+	</head>
+	<body>
+		<div class="text">
+			<div class="brand">
+				<svg viewBox="0 0 100 100" aria-hidden="true">
+					<circle cx="15" cy="15" r="11.2" fill="#2b6cb5" />
+					<circle cx="38.3" cy="15" r="11.2" fill="#2b6cb5" />
+					<circle cx="61.7" cy="15" r="11.2" fill="#5e9b73" />
+					<circle cx="15" cy="38.3" r="11.2" fill="#2b6cb5" />
+					<circle cx="38.3" cy="38.3" r="11.2" fill="#2b6cb5" />
+					<circle cx="15" cy="61.7" r="11.2" fill="#2b6cb5" />
+					<circle cx="15" cy="85" r="11.2" fill="#2b6cb5" />
+				</svg>
+				<span>Foldnano</span>
+			</div>
+			<h1>DNA nanostructure design <em>in your browser</em></h1>
+			<div class="chips">
+				<span>Free &amp; open source</span>
+				<span>Local-first</span>
+				<span>Python plugins</span>
+				<span>oxDNA · mrDNA export</span>
+			</div>
+			<div class="url">foldnano.xinshilab.com</div>
+		</div>
+		<div class="shot"></div>
+		<div class="bar"></div>
+	</body>
+</html>

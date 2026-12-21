@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 
+	import SeoMeta from '$lib/components/SeoMeta.svelte';
 	import CitationBlock from '$lib/components/support/CitationBlock.svelte';
 	import UsersMap from '$lib/components/support/UsersMap.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -31,13 +32,10 @@
 	] as const;
 </script>
 
-<svelte:head>
-	<title>Support Foldnano</title>
-	<meta
-		name="description"
-		content="Foldnano is free and open source. See which institutions use it and add your lab."
-	/>
-</svelte:head>
+<SeoMeta
+	title="Support Foldnano"
+	description="Foldnano is free and open source. See which institutions use it and add your lab."
+/>
 
 <main class="min-h-dvh bg-background px-4 py-10 text-foreground">
 	<div class="mx-auto max-w-4xl space-y-10">
