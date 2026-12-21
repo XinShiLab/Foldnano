@@ -89,7 +89,7 @@
 <AlphaAccessGate
 	granted={data.alphaAccessGranted}
 	title="Documentation Preview"
-	description="Foldnano documentation is currently available only to beta testers."
+	description="The documentation preview is for alpha testers."
 >
 	<div data-stable-gutter class="flex min-h-screen flex-col bg-background text-foreground">
 		<header

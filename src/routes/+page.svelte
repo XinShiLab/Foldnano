@@ -272,11 +272,7 @@ ctx.set_result_mutation_log(part.mutation_log)`;
 	{@html jsonLdTag}
 </svelte:head>
 
-<AlphaAccessGate
-	granted={data.alphaAccessGranted}
-	title="Beta Testing"
-	description="Foldnano is in beta testing. Enter your access code to continue."
->
+<AlphaAccessGate granted={data.alphaAccessGranted} title="Alpha Testing">
 	<div class="landing flex min-h-screen flex-col overflow-x-clip">
 		<header
 			class="sticky top-0 z-50 transition-colors {scrolled

@@ -1,6 +1,7 @@
 import { redirect, type Handle } from '@sveltejs/kit';
 import { llmsTextRedirectPath } from '$lib/server/docsRedirects';
 import { isCrossSiteScriptRequest } from '$lib/server/fetchMetadata';
+import { shouldNoindexHost } from '$lib/server/searchIndexing';
 
 export const handle: Handle = async ({ event, resolve }) => {
 	// API routes act with the user's GitHub token; only the app itself may script them.
@@ -9,5 +10,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 	const llmsTarget = llmsTextRedirectPath(event.url.pathname);
 	if (llmsTarget) redirect(301, `${event.url.origin}${llmsTarget}${event.url.search}`);
-	return resolve(event);
+	const response = await resolve(event);
+	if (shouldNoindexHost(event.url)) response.headers.set('X-Robots-Tag', 'noindex');
+	return response;
 };
