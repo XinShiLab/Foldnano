@@ -3,6 +3,7 @@ import { APP_COMMIT, APP_VERSION } from '$lib/appInfo';
 import { stringifyDesignFile } from '$lib/model/documentFormat';
 import { withExportStamp, type ClockSource } from '$lib/model/exportStamp';
 import { exportBaseName, FN_JSON_EXT } from '$lib/model/io/designFileName';
+import { trustedNow } from '$lib/services/serverClock';
 import type { GitHubFileMetadata } from './githubTypes';
 import type { StorageManager } from './StorageManager';
 import type { DocumentMetadata } from './types';
@@ -147,10 +148,41 @@ export async function exportAllDesigns(
 }
 
 export function downloadDesignArchive(zip: Uint8Array, exportedAt: Date): void {
-	const url = URL.createObjectURL(new Blob([zip as BlobPart], { type: 'application/zip' }));
+	downloadBlob(
+		new Blob([zip as BlobPart], { type: 'application/zip' }),
+		designArchiveFileName(exportedAt)
+	);
+}
+
+/**
+ * Downloads one saved design as `.fn.json`, stamped like the editor's download. False when its
+ * snapshot can't be read.
+ */
+export async function downloadSavedDesign(
+	storage: StorageManager,
+	doc: Pick<DocumentMetadata, 'id' | 'name'>
+): Promise<boolean> {
+	const snapshot = await storage.loadDocument(doc.id);
+	if (!snapshot) return false;
+	let file = snapshot;
+	try {
+		file = await withExportStamp(snapshot, await trustedNow());
+	} catch (e) {
+		// No WebCrypto (an insecure origin): the file is still worth having without its stamp.
+		console.warn('[downloadSavedDesign] Downloading without an export stamp:', e);
+	}
+	downloadBlob(
+		new Blob([stringifyDesignFile(file)], { type: 'text/plain;charset=utf-8' }),
+		`${exportBaseName(doc.name)}${FN_JSON_EXT}`
+	);
+	return true;
+}
+
+function downloadBlob(blob: Blob, fileName: string): void {
+	const url = URL.createObjectURL(blob);
 	const anchor = document.createElement('a');
 	anchor.href = url;
-	anchor.download = designArchiveFileName(exportedAt);
+	anchor.download = fileName;
 	anchor.click();
 	// Safari can cancel a download whose URL is revoked in the same task.
 	setTimeout(() => URL.revokeObjectURL(url), 0);

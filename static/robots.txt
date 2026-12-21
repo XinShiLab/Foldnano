@@ -1,6 +1,10 @@
-# allow crawling everything by default
+# Public pages and docs are open to crawlers; per-design and app-internal routes hold nothing to index.
 User-agent: *
-Disallow:
-Allow: /docs/
-Allow: /llms.txt
-Allow: /llms-full.txt
+Allow: /
+Disallow: /api/
+Disallow: /editor/
+Disallow: /oligos
+Disallow: /toc
+Disallow: /testpage
+
+Sitemap: https://foldnano.xinshilab.com/sitemap.xml
